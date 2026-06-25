@@ -1,0 +1,1407 @@
+---
+title: "Global_analysis"
+author: "Antonio"
+date: "2025-07-02"
+output: html_document
+---
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load core libraries (suppressing startup messages)
+suppressMessages({
+  library(here)
+  library(knitr)
+  library(dplyr)
+  library(ggplot2)
+  library(tidyr)
+  library(stringr)
+  library(tibble)
+  library(purrr)
+  library(waffle)
+})
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+source("R/00-Config.R")
+source(here("R", "04-Functions_MTO.R"))
+```
+
+# 2. Data Loading
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Create required dataframes using input paths
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Species info dataframe
+sp_names <- read.csv(species_name_path, sep = ";", header = TRUE, check.names = FALSE)
+colnames(sp_names) <- c('Species_id', 'Species', 'Species_category', 'Species_classification', 'Species_family')
+  
+# Read the list miRNA_class_list
+miRNA_class_list <- readRDS(file.path(checkpoint_classification_dir, "01-miRNA_class_list.rds"))
+
+# Read the vector miR_vector_true_specific
+miR_vector_true_specific <- readRDS(file.path(checkpoint_classification_dir, "02-miR_vector_true_specific.rds"))
+
+```
+
+
+
+# 3. Evolutionary convergence of targets: do *family-specific* miRNAs converge on orthologous genes?
+
+```{r orthology_common_part}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Family specific miRNA Target orthology analysis (Common part)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# OrthoFinder command used to infer orthologs:
+#       - orthofinder -f 00-Species_proteins_fasta_30_10_25/ -t 8 -a 8
+#
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1.1) Load psRNATarget results and link them to protein IDs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# List all protein FASTA files
+protein_fasta_files <- list.files(
+  path = pep_dir_path,
+  pattern = "\\.fa(sta)?$",
+  full.names = TRUE
+)
+
+# List all OrthoFinder TSV result files
+orthofinder_tsv_files <- list.files(
+  path = orthofinder_dir_path,
+  pattern = "\\.tsv$",
+  full.names = TRUE
+)
+
+# Build the master psRNATarget table linked to protein identifiers.
+# Rows without matches between psRNATarget and PEP identifiers are dropped.
+psRNAtarget_protein_df <- build_master_table_psRNAtarget_proteins(
+  pep_dir_path         = pep_dir_path,
+  psrnatarget_dir_path = psrnatarget_dir_path
+  ) %>%
+  dplyr::rename(
+    protein     = prot_fasta_id,
+    GO_gene_id  = prot_gene_key
+  )
+
+# Restrict to Tracheophyta (exclude basal lineages not considered here)
+psRNAtarget_protein_tracheophyta_df <- psRNAtarget_protein_df %>%
+  dplyr::filter(
+    !Species %in% c(
+      "Marchantia polymorpha",
+      "Physcomitrium patens",
+      "Chlamydomonas reinhardtii"
+    )
+  )
+
+cat("Number of genes in psRNAtarget_protein_tracheophyta_df:", length(unique(psRNAtarget_protein_tracheophyta_df$GO_gene_id)))
+cat("Number of transcripts in psRNAtarget_protein_tracheophyta_df:", length(unique(psRNAtarget_protein_tracheophyta_df$Transcript_id)))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1.2) Keep only targets of TRUE family-specific miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# miRNAs in 'miR_vector_true_specific' missing from the filtered target table are typically absent
+# because the corresponding species were not included in this orthology subset (e.g., miR6147 in N. benthamiana).
+pattern <- paste(miR_vector_true_specific, collapse = "|")
+psRNAtarget_protein_tracheophyta_FamSpecific_df <- psRNAtarget_protein_tracheophyta_df %>%
+  filter(str_detect(psRNATarget_miRNA, pattern))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1.3) Extract ortholog paris involving these targets and annotate whether
+#      they cross plant families
+# ─────────────────────────────────────────────────────────────────────────────
+
+orth_pairs_targets_tracheophyta_FamSpecific <- purrr::map_dfr(orthofinder_tsv_files,
+                                 ~ get_mirna_regulated_ortholog_pairs(f = .x, annot_pep = psRNAtarget_protein_tracheophyta_FamSpecific_df))
+
+cat("Number of genes with Orthogroup associated: ", length(union(orth_pairs_targets_tracheophyta_FamSpecific$Focal_gene_id, orth_pairs_targets_tracheophyta_FamSpecific$Ortholog_gene_id)))
+cat("Number of trascripts/peptides with Orthogroup associated: ", length(union(orth_pairs_targets_tracheophyta_FamSpecific$Focal_pep_id, orth_pairs_targets_tracheophyta_FamSpecific$Ortholog_pep_id)))
+
+# Species → family lookup table
+sp2fam <- sp_names %>%
+  select(Species, Species_family) %>%
+  distinct()
+
+# Add plant-family labels for focal and ortholog species and flag within-family vs cross-family pairs
+psRNAtarget_protein_tracheophyta_FamSpecific_labeled_df <- orth_pairs_targets_tracheophyta_FamSpecific %>%
+  left_join(sp2fam, by = c("Species_focal" = "Species")) %>%
+  dplyr::rename(Family_focal = Species_family) %>%
+  left_join(sp2fam, by = c("Species_ortholog" = "Species")) %>%
+  dplyr::rename(Family_ortholog = Species_family) %>%
+  mutate(
+    same_family = Family_focal == Family_ortholog
+  )
+
+# Build a unique set of gene-pair orthologies (unordered pairs; remove A→B vs B→A duplicates)
+psRNAtarget_protein_tracheophyta_FamSpecific_unique_df <- psRNAtarget_protein_tracheophyta_FamSpecific_labeled_df %>%
+  select(-Focal_pep_id, -Ortholog_pep_id) %>%
+  mutate(pair_key = if_else(Focal_gene_id < Ortholog_gene_id,
+                            paste(Focal_gene_id, Ortholog_gene_id, sep = "_"),
+                            paste(Ortholog_gene_id, Focal_gene_id, sep = "_"))) %>%
+  distinct(pair_key, .keep_all = TRUE) %>%
+  select(-pair_key)
+
+# Note: after deduplicating unordered pairs, the number of unique focal IDs alone can drop
+# because some genes will only appear in the second column. Using union() recovers the true set.
+cat("Number of genes with Orthogroup associated: ", length(union(psRNAtarget_protein_tracheophyta_FamSpecific_unique_df$Focal_gene_id, psRNAtarget_protein_tracheophyta_FamSpecific_unique_df$Ortholog_gene_id)))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1.4) Annotate each focal TARGET by whether it has orthologs and whether they
+#      cross families
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+orth_summary <- psRNAtarget_protein_tracheophyta_FamSpecific_labeled_df %>%
+  group_by(Focal_pep_id) %>%
+  summarise(
+    has_ortholog = TRUE,
+    ortholog_family_type = case_when(
+      all(same_family, na.rm = TRUE) ~ "same_family_only",
+      all(!same_family, na.rm = TRUE) ~ "different_family_only",
+      TRUE ~ "both"
+    ),
+    .groups = "drop"
+  )
+
+# Join orthology labels back to the psRNATarget table (targets of family-specific miRNAs)
+relabeled_annot_ortholog_tracheophyta <- psRNAtarget_protein_tracheophyta_FamSpecific_df %>%
+  left_join(orth_summary, by = c("protein" = "Focal_pep_id")) %>%
+  mutate(
+    has_ortholog = ifelse(is.na(has_ortholog), FALSE, has_ortholog),
+    ortholog_family_type = ifelse(is.na(ortholog_family_type), "no_ortholog", ortholog_family_type)
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Null Model (Common part)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2.1) Build the ortholog-pair backbone using ALL miRNA targets (any class)
+# ─────────────────────────────────────────────────────────────────────────────
+
+orth_pairs_targets_trach <- purrr::map_dfr(
+  orthofinder_tsv_files,
+  ~ get_mirna_regulated_ortholog_pairs(
+      f         = .x,
+      annot_pep = psRNAtarget_protein_tracheophyta_df
+    )
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2.2) Add plant-family annotations to the ortholog-pair backbone
+# ─────────────────────────────────────────────────────────────────────────────
+
+orth_pairs_targets_trach_with_fam <- orth_pairs_targets_trach %>%
+  dplyr::left_join(sp2fam, by = c("Species_focal" = "Species")) %>%
+  dplyr::rename(Family_focal = Species_family) %>%
+  dplyr::left_join(sp2fam, by = c("Species_ortholog" = "Species")) %>%
+  dplyr::rename(Family_ortholog = Species_family)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2.3) Prepare class labels (General / Intermediate) for later null models
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# Minimal classification table with consistent column names
+class_df <- miRNA_class_list$table %>%
+  dplyr::rename(miRNA = miRNAs) %>%
+  select(miRNA, Classification)
+
+# Prepare psRNATarget table with trimmed miRNA names
+psrna_trach_miRNAs <- psRNAtarget_protein_tracheophyta_df %>%
+  mutate(miRNA = str_trim(psRNATarget_miRNA))
+
+# Harmonize grouped miRNA names (e.g., miR170/miR171 treated as one group label)
+miRNA_groups <- psrna_trach_miRNAs %>%
+  distinct(miRNA) %>%
+  filter(str_detect(miRNA, "/")) %>%
+  mutate(group = miRNA) %>%
+  separate_rows(miRNA, sep = "/", convert = FALSE) %>%
+  mutate(miRNA = str_trim(miRNA)) %>%
+  distinct(miRNA, group)
+
+# Apply grouped labels back to the target table
+psrna_trach_miRNAs <- psrna_trach_miRNAs %>%
+  left_join(miRNA_groups, by = "miRNA") %>%
+  mutate(miRNA = if_else(!is.na(group), group, miRNA)) %>%
+  select(-group)
+
+# Add General/Intermediate/Specific labels; drop targets without an assigned class
+psrna_trach_miRNAs <- psrna_trach_miRNAs %>%
+  left_join(class_df, by = "miRNA") %>%
+  filter(!is.na(Classification))
+
+```
+
+
+## 3.1 Transcript/protein-level analysis
+
+```{r orthology_transcripts}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Transcript level — Observed fractions
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# 1.1) Initial observed fractions (family-specific targets)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Deduplicate to one row per target protein (orthology label + species).
+relabeled_annot_ortholog_tracheophyta_gene_level_TRANSCRIPT <- relabeled_annot_ortholog_tracheophyta %>%
+  select(protein, ortholog_family_type, Species) %>%
+  distinct()
+
+# Summary counts and percentages across orthology categories
+table(relabeled_annot_ortholog_tracheophyta_gene_level_TRANSCRIPT$ortholog_family_type)
+
+
+# 1.2) Donut plot: ortholog categories for fs-miRNA targets
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Collapse categories into: No ortholog / Same family only / With ortholog(s) (includes cross-family and mixed)
+donut_orth_TRANSCRIPT <- relabeled_annot_ortholog_tracheophyta_gene_level_TRANSCRIPT %>%
+  mutate(
+    orth_cat = case_when(
+      ortholog_family_type == "no_ortholog"      ~ "No ortholog",
+      ortholog_family_type == "same_family_only" ~ "Same family only",
+      TRUE                                       ~ "With ortholog(s)"
+    )
+  ) %>%
+  count(orth_cat) %>%
+  mutate(
+    prop = n / sum(n),
+    perc_label = paste0(round(prop * 100, 1), "%"),
+    ypos = cumsum(prop) - 0.5 * prop
+  )
+
+# Donut plot (default palette)
+ggplot(donut_orth_TRANSCRIPT, aes(x = 2, y = prop, fill = orth_cat)) +
+  geom_col(color = "white") +
+  coord_polar(theta = "y") +
+  xlim(0.5, 2.5) +
+  geom_text(aes(y = ypos, label = perc_label),
+            color = "white", size = 4) +
+  theme_void() +
+  theme(legend.title = element_blank()) +
+  labs(title = "Proportion of target genes by ortholog family type")
+
+# Manual colors for orthology categories (edit as needed)
+cols_orth <- c("#56b5bc", "#88ced3", "#c2e9eb")
+
+# Donut plot (manual palette)
+ggplot(donut_orth_TRANSCRIPT, aes(x = 2, y = prop, fill = orth_cat)) +
+  geom_col(color = "white", width = 1) +
+  coord_polar(theta = "y") +
+  xlim(0.5, 2.5) +
+  scale_fill_manual(values = cols_orth) +
+  theme_void() +
+  theme(
+    legend.title = element_blank()
+  ) +
+  labs(title = "Proportion of target genes by ortholog family type")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Transcript level — Null model for family-specific miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 2.1)  Base ortholog-pair table used to detect co-specific pairs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Base ortholog-pair table at transcript/protein level (used to detect co-specific pairs)
+pairs_base_trach_TRANSCRIPT <- orth_pairs_targets_trach_with_fam %>%
+  dplyr::transmute(
+    Species_focal,
+    Family_focal,
+    Focal_pep_id    = Focal_pep_id,
+    Species_ortholog,
+    Family_ortholog,
+    Ortholog_pep_id = Ortholog_pep_id
+  ) %>%
+  dplyr::distinct()
+
+
+# 2.2)  Build the universe: all miRNA targets (any class)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# Universe = all proteins/transcripts targeted by at least one miRNA
+universe_df_TRANSCRIPT <- psRNAtarget_protein_tracheophyta_df %>%
+  dplyr::select(Species, protein) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    Species_base = Species,
+    TargetID     = protein
+  ) %>%
+  dplyr::left_join(sp2fam, by = c("Species_base" = "Species")) %>%
+  dplyr::rename(Species_family = Species_family)
+
+
+# 2.3)   Observed set: targets of FAMILY-SPECIFIC miRNAs (restricted to the universe)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Observed family-specific targets (one row per protein)
+spec_targets_trach_TRANSCRIPT <- psRNAtarget_protein_tracheophyta_FamSpecific_df %>%
+  dplyr::select(Species, protein) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    Species_base = Species,
+    TargetID     = protein
+  )
+
+# Safety: keep only targets present in the universe
+spec_targets_universe_trach_TRANSCRIPT <- spec_targets_trach_TRANSCRIPT %>%
+  dplyr::semi_join(
+    universe_df_TRANSCRIPT,
+    by = c("Species_base", "TargetID")
+  )
+
+# 2.4)    Observed co-specific fraction (pair-based definition)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Fraction of family-specific targets that have ≥1 ortholog ALSO targeted by a family-specific miRNA
+# in a different plant family
+fraction_cospecific_obs_TRANSCRIPT <- compute_fraction_cospecific_pairs(
+  df_specific = spec_targets_universe_trach_TRANSCRIPT,
+  pairs_df    = pairs_base_trach_TRANSCRIPT
+)
+
+fraction_cospecific_obs_TRANSCRIPT
+fraction_nocospecific_obs_TRANSCRIPT  <- 1 - fraction_cospecific_obs_TRANSCRIPT
+
+
+# 2.5) Null model: randomize labels within species (counts per species fixed)
+# ─────────────────────────────────────────────────────────────────────────────
+
+set.seed(123)
+n_iter <- 10000
+
+# Observed number of family-specific targets per species
+n_targets_per_species_TRANSCRIPT <- spec_targets_universe_trach_TRANSCRIPT %>%
+  dplyr::count(Species_base, name = "n_targets")
+
+# Species eligible for simulation (must have observed targets and be in the universe)
+species_with_targets_TRANSCRIPT   <- n_targets_per_species_TRANSCRIPT$Species_base
+species_with_universe_TRANSCRIPT  <- unique(universe_df_TRANSCRIPT$Species_base)
+species_to_use_TRANSCRIPT         <- intersect(species_with_targets_TRANSCRIPT, species_with_universe_TRANSCRIPT)
+
+# Named vector: n specific targets to sample per species at each iteration
+n_targets_vec_TRANSCRIPT <- n_targets_per_species_TRANSCRIPT %>%
+  dplyr::filter(Species_base %in% species_to_use_TRANSCRIPT) %>%
+  tibble::deframe()
+
+# Run simulations to generate the null distribution of co-specific fractions
+fraction_cospecific_null_TRANSCRIPT <- replicate(
+  n_iter,
+  run_one_simulation(n_targets_vec_TRANSCRIPT, universe_df_TRANSCRIPT, pairs_base_trach_TRANSCRIPT)
+)
+fraction_cospecific_null_TRANSCRIPT <- fraction_cospecific_null_TRANSCRIPT[!is.na(fraction_cospecific_null_TRANSCRIPT)]
+
+
+# 2.6) Compare observed vs null distribution
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1) Definimos r (conteo de éxitos) para cada cola
+r_lower_trans <- sum(fraction_cospecific_null_TRANSCRIPT <= fraction_cospecific_obs_TRANSCRIPT)
+r_upper_trans <- sum(fraction_cospecific_null_TRANSCRIPT >= fraction_cospecific_obs_TRANSCRIPT)
+
+# 2) Definimos n (total de simulaciones válidas)
+n_trans <- length(fraction_cospecific_null_TRANSCRIPT)
+
+# 3) Calculamos el p-valor corregido (fórmula r+1 / n+1)
+p_value_lower_TRANSCRIPT <- (r_lower_trans + 1) / (n_trans + 1)
+p_value_upper_TRANSCRIPT <- (r_upper_trans + 1) / (n_trans + 1)
+
+null_summary_TRANSCRIPT <- list(
+  fraction_cospecific_observed        = fraction_cospecific_obs_TRANSCRIPT,
+  fraction_nocospecific_observed      = fraction_nocospecific_obs_TRANSCRIPT,
+  fraction_cospecific_null_mean       = mean(fraction_cospecific_null_TRANSCRIPT),
+  fraction_cospecific_null_sd         = stats::sd(fraction_cospecific_null_TRANSCRIPT),
+  p_value_observed_less_than_null     = p_value_lower_TRANSCRIPT,
+  p_value_observed_greater_than_null  = p_value_upper_TRANSCRIPT
+)
+
+null_summary_TRANSCRIPT
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Transcript level — Null model for GENERALIST miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# 3.1) Observed set: targets of Generalist miRNAs (restricted to the same universe)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Observed General-miRNA targets (one row per protein)
+gen_targets_trach_TRANSCRIPT <- psrna_trach_miRNAs %>%
+  dplyr::filter(Classification == "General") %>%
+  dplyr::select(Species, protein) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    Species_base = Species,
+    TargetID     = protein
+  )
+
+# Safety: keep only targets present in the universe
+gen_targets_universe_TRANSCRIPT <- gen_targets_trach_TRANSCRIPT %>%
+  dplyr::semi_join(
+    universe_df_TRANSCRIPT,
+    by = c("Species_base", "TargetID")
+  )
+
+
+
+# 3.2) Observed co-general fraction (pair-based definition)
+# ─────────────────────────────────────────────────────────────────────────────
+
+fraction_cospecific_obs_gen_TRANSCRIPT <- compute_fraction_cospecific_pairs(
+  df_specific = gen_targets_universe_TRANSCRIPT,
+  pairs_df    = pairs_base_trach_TRANSCRIPT
+)
+
+fraction_cospecific_obs_gen_TRANSCRIPT
+fraction_nocospecific_obs_gen_TRANSCRIPT <- 1 - fraction_cospecific_obs_gen_TRANSCRIPT
+
+
+# 3.3) Null model: randomize labels within species (counts per species fixed)
+# ─────────────────────────────────────────────────────────────────────────────
+
+set.seed(123)
+n_iter <- 10000
+
+# Observed number of General targets per species
+n_targets_per_species_gen_TRANSCRIPT <- gen_targets_universe_TRANSCRIPT %>%
+  dplyr::count(Species_base, name = "n_targets")
+
+# Species eligible for simulation
+species_with_targets_gen_TRANSCRIPT   <- n_targets_per_species_gen_TRANSCRIPT $Species_base
+species_with_universe_TRANSCRIPT      <- unique(universe_df_TRANSCRIPT$Species_base)
+species_to_use_gen_TRANSCRIPT         <- intersect(species_with_targets_gen_TRANSCRIPT, species_with_universe_TRANSCRIPT)
+
+# Named vector: n General targets to sample per species at each iteration
+n_targets_vec_gen_TRANSCRIPT <- n_targets_per_species_gen_TRANSCRIPT %>%
+  dplyr::filter(Species_base %in% species_to_use_gen_TRANSCRIPT) %>%
+  tibble::deframe()
+
+# Run simulations for the null distribution
+fraction_cospecific_null_gen_TRANSCRIPT <- replicate(
+  n_iter,
+  run_one_simulation(n_targets_vec_gen_TRANSCRIPT, universe_df_TRANSCRIPT, pairs_base_trach_TRANSCRIPT)
+)
+fraction_cospecific_null_gen_TRANSCRIPT <- fraction_cospecific_null_gen_TRANSCRIPT[!is.na(fraction_cospecific_null_gen_TRANSCRIPT)]
+
+
+# 3.4) Compare observed vs null distribution
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1) Definimos r (conteo de éxitos) para cada cola
+r_lower_gen_trans <- sum(fraction_cospecific_null_gen_TRANSCRIPT <= fraction_cospecific_obs_gen_TRANSCRIPT)
+r_upper_gen_trans <- sum(fraction_cospecific_null_gen_TRANSCRIPT >= fraction_cospecific_obs_gen_TRANSCRIPT)
+
+# 2) Definimos n (total de simulaciones válidas)
+n_gen_trans <- length(fraction_cospecific_null_gen_TRANSCRIPT)
+
+# 3) Calculamos el p-valor corregido (fórmula r+1 / n+1)
+p_value_lower_gen_TRANSCRIPT <- (r_lower_gen_trans + 1) / (n_gen_trans + 1)
+p_value_upper_gen_TRANSCRIPT <- (r_upper_gen_trans + 1) / (n_gen_trans + 1)
+
+null_summary_gen_TRANSCRIPT <- list(
+  fraction_cospecific_observed_gen        = fraction_cospecific_obs_gen_TRANSCRIPT,
+  fraction_nocospecific_observed_gen      = fraction_nocospecific_obs_gen_TRANSCRIPT,
+  fraction_cospecific_null_mean_gen       = mean(fraction_cospecific_null_gen_TRANSCRIPT),
+  fraction_cospecific_null_sd_gen         = stats::sd(fraction_cospecific_null_gen_TRANSCRIPT),
+  p_value_observed_less_than_null_gen     = p_value_lower_gen_TRANSCRIPT,
+  p_value_observed_greater_than_null_gen  = p_value_upper_gen_TRANSCRIPT
+)
+
+null_summary_gen_TRANSCRIPT
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Transcript level — Null model for INTERMEDIATE miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 4.1) Observed set: targets of Intermediate miRNAs (restricted to the same universe)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# Observed Intermediate-miRNA targets (one row per protein)
+int_targets_trach_TRANSCRIPT <- psrna_trach_miRNAs %>%
+  dplyr::filter(Classification == "Intermediate") %>%
+  dplyr::select(Species, protein) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    Species_base = Species,
+    TargetID     = protein
+  )
+
+# Safety: keep only targets present in the universe
+int_targets_universe_TRANSCRIPT <- int_targets_trach_TRANSCRIPT %>%
+  dplyr::semi_join(
+    universe_df_TRANSCRIPT,
+    by = c("Species_base", "TargetID")
+  )
+
+
+# 4.2) Observed co-intermediate fraction (pair-based definition)
+# ─────────────────────────────────────────────────────────────────────────────
+
+fraction_cospecific_obs_int_TRANSCRIPT <- compute_fraction_cospecific_pairs(
+  df_specific = int_targets_universe_TRANSCRIPT,
+  pairs_df    = pairs_base_trach_TRANSCRIPT
+)
+
+fraction_cospecific_obs_int_TRANSCRIPT
+fraction_nocospecific_obs_int_TRANSCRIPT <- 1 - fraction_cospecific_obs_int_TRANSCRIPT
+
+
+# 4.3) Null model: randomize labels within species (counts per species fixed)
+# ─────────────────────────────────────────────────────────────────────────────
+
+set.seed(123)
+n_iter <- 10000
+
+# Observed number of Intermediate targets per species
+n_targets_per_species_int_TRANSCRIPT <- int_targets_universe_TRANSCRIPT %>%
+  dplyr::count(Species_base, name = "n_targets")
+
+# Species eligible for simulation
+species_with_targets_int_TRANSCRIPT   <- n_targets_per_species_int_TRANSCRIPT $Species_base
+species_with_universe_TRANSCRIPT      <- unique(universe_df_TRANSCRIPT$Species_base)
+species_to_use_int_TRANSCRIPT         <- intersect(species_with_targets_int_TRANSCRIPT, species_with_universe_TRANSCRIPT)
+
+# Named vector: n Intermediate targets to sample per species at each iteration
+n_targets_vec_int_TRANSCRIPT <- n_targets_per_species_int_TRANSCRIPT %>%
+  dplyr::filter(Species_base %in% species_to_use_int_TRANSCRIPT) %>%
+  tibble::deframe()
+
+# Run simulations for the null distribution
+fraction_cospecific_null_int_TRANSCRIPT <- replicate(
+  n_iter,
+  run_one_simulation(n_targets_vec_int_TRANSCRIPT, universe_df_TRANSCRIPT, pairs_base_trach_TRANSCRIPT)
+)
+fraction_cospecific_null_int_TRANSCRIPT <- fraction_cospecific_null_int_TRANSCRIPT[!is.na(fraction_cospecific_null_int_TRANSCRIPT)]
+
+
+# 4.4) Compare observed vs null distribution
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1) Definimos r (conteo de éxitos) para cada cola
+r_lower_int_trans <- sum(fraction_cospecific_null_int_TRANSCRIPT <= fraction_cospecific_obs_int_TRANSCRIPT)
+r_upper_int_trans <- sum(fraction_cospecific_null_int_TRANSCRIPT >= fraction_cospecific_obs_int_TRANSCRIPT)
+
+# 2) Definimos n (total de simulaciones válidas)
+n_int_trans <- length(fraction_cospecific_null_int_TRANSCRIPT)
+
+# 3) Calculamos el p-valor corregido (fórmula r+1 / n+1)
+p_value_lower_int_TRANSCRIPT <- (r_lower_int_trans + 1) / (n_int_trans + 1)
+p_value_upper_int_TRANSCRIPT <- (r_upper_int_trans + 1) / (n_int_trans + 1)
+
+null_summary_int_TRANSCRIPT <- list(
+  fraction_cospecific_observed_int        = fraction_cospecific_obs_int_TRANSCRIPT,
+  fraction_nocospecific_observed_int      = fraction_nocospecific_obs_int_TRANSCRIPT,
+  fraction_cospecific_null_mean_int       = mean(fraction_cospecific_null_int_TRANSCRIPT),
+  fraction_cospecific_null_sd_int         = stats::sd(fraction_cospecific_null_int_TRANSCRIPT),
+  p_value_observed_less_than_null_int     = p_value_lower_int_TRANSCRIPT,
+  p_value_observed_greater_than_null_int  = p_value_upper_int_TRANSCRIPT
+)
+
+null_summary_int_TRANSCRIPT
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Plots
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Family-specific
+p_spec_TRANSCRIPT <- plot_null_vs_obs(
+  null_vec     = fraction_cospecific_null_TRANSCRIPT,
+  obs_value    = null_summary_TRANSCRIPT$fraction_cospecific_observed,
+  null_mean    = null_summary_TRANSCRIPT$fraction_cospecific_null_mean,
+  null_sd      = null_summary_TRANSCRIPT$fraction_cospecific_null_sd,
+  p_value      = null_summary_TRANSCRIPT$p_value_observed_less_than_null,
+  p_direction  = "(obs < null)",
+  class_label  = "miRNAs específicos de familia",
+  line_color   = "#56b5bc",
+  x_min = 10,
+  x_max = 35
+)
+
+# Generalist
+p_gen_TRANSCRIPT <- plot_null_vs_obs(
+  null_vec     = fraction_cospecific_null_gen_TRANSCRIPT,
+  obs_value    = null_summary_gen_TRANSCRIPT$fraction_cospecific_observed_gen,
+  null_mean    = null_summary_gen_TRANSCRIPT$fraction_cospecific_null_mean_gen,
+  null_sd      = null_summary_gen_TRANSCRIPT$fraction_cospecific_null_sd_gen,
+  p_value      = null_summary_gen_TRANSCRIPT$p_value_observed_greater_than_null_gen,
+  p_direction  = "(obs > null)",
+  class_label  = "miRNAs generales",
+  line_color   = "#af82e0",
+  x_min = 10,
+  x_max = 35
+)
+
+# Intermediate
+p_int_TRANSCRIPT <- plot_null_vs_obs(
+  null_vec     = fraction_cospecific_null_int_TRANSCRIPT,
+  obs_value    = null_summary_int_TRANSCRIPT$fraction_cospecific_observed_int,
+  null_mean    = null_summary_int_TRANSCRIPT$fraction_cospecific_null_mean_int,
+  null_sd      = null_summary_int_TRANSCRIPT$fraction_cospecific_null_sd_int,
+  p_value      = null_summary_int_TRANSCRIPT$p_value_observed_greater_than_null_int,
+  p_direction  = "(obs > null)",
+  class_label  = "miRNAs intermedios",
+  line_color   = "#e082b5",
+  x_min = 10,
+  x_max = 35
+)
+
+# Print plots
+p_spec_TRANSCRIPT
+p_int_TRANSCRIPT
+p_gen_TRANSCRIPT
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Save the output
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the output directory
+if (!dir.exists(odir_famspec_orth_transcript)) dir.create(odir_famspec_orth_transcript, recursive = TRUE)
+
+# Save the plots
+ggsave(
+  filename = file.path(odir_famspec_orth_transcript, "01-Null_distribution_famspecific_TRANSCRIPTS.pdf"),
+  plot = p_spec_TRANSCRIPT,
+  width = 10,
+  height = 10
+)
+ggsave(
+  filename = file.path(odir_famspec_orth_transcript, "02-Null_distribution_intermediate_TRANSCRIPTS.pdf"),
+  plot = p_int_TRANSCRIPT,
+  width = 10,
+  height = 10
+)
+ggsave(
+  filename = file.path(odir_famspec_orth_transcript, "03-Null_distribution_generalist_TRANSCRIPTSL.pdf"),
+  plot = p_gen_TRANSCRIPT,
+  width = 10,
+  height = 10
+)
+
+```
+
+
+## 3.2 Gene-level analysis
+
+```{r orthology_genes}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Gene level — Observed fractions
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1.1) Initial observed fractions (family-specific targets)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Remove duplicates (work at the gene–orthology level).
+preference_order <- c("both", "different_family_only", "same_family_only", "no_ortholog")
+relabeled_annot_ortholog_tracheophyta_gene_level_GENE <- relabeled_annot_ortholog_tracheophyta %>%
+  select(GO_gene_id, ortholog_family_type, Species) %>%
+  distinct() %>%
+  # Convert to an ordered factor so we can select the highest-preference category per gene
+  mutate(ortholog_family_type = factor(ortholog_family_type, levels = preference_order)) %>%
+  # Collapse to one row per gene by keeping the best available orthology category
+  group_by(GO_gene_id) %>%
+  arrange(ortholog_family_type, .by_group = TRUE) %>%
+  slice_head(n = 1) %>%
+  ungroup()
+
+# Summary counts and percentages across orthology categories (gene-level)
+table(relabeled_annot_ortholog_tracheophyta_gene_level_GENE$ortholog_family_type)
+
+
+# 1.2) DONUT: Genes with ortholog(s) vs no ortholog 
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Collapse categories into: No ortholog / Same family only / With ortholog(s) (includes cross-family and mixed)
+donut_orth_GENE <- relabeled_annot_ortholog_tracheophyta_gene_level_GENE %>%
+  mutate(
+    orth_cat = case_when(
+      ortholog_family_type == "no_ortholog"      ~ "No ortholog",
+      ortholog_family_type == "same_family_only" ~ "Same family only",
+      TRUE                                       ~ "With ortholog(s)"
+    )
+  ) %>%
+  count(orth_cat) %>%
+  mutate(
+    prop = n / sum(n),
+    perc_label = paste0(round(prop * 100, 1), "%"),
+    ypos = cumsum(prop) - 0.5 * prop
+  )
+
+# Donut plot (default palette)
+ggplot(donut_orth_GENE, aes(x = 2, y = prop, fill = orth_cat)) +
+  geom_col(color = "white") +
+  coord_polar(theta = "y") +
+  xlim(0.5, 2.5) +
+  geom_text(aes(y = ypos, label = perc_label),
+            color = "white", size = 4) +
+  theme_void() +
+  theme(legend.title = element_blank()) +
+  labs(title = "Proportion of target genes by ortholog family type")
+
+# Manual colors for orthology categories (edit as needed)
+cols_orth <- c( "#56b5bc", "#88ced3", "#c2e9eb")
+
+# Donut plot (manual palette)
+ggplot(donut_orth_GENE, aes(x = 2, y = prop, fill = orth_cat)) +
+  geom_col(color = "white", width = 1) +
+  coord_polar(theta = "y") +
+  xlim(0.5, 2.5) +
+  scale_fill_manual(values = cols_orth) +
+  theme_void() +
+  theme(
+    legend.title = element_blank()
+  ) +
+  labs(title = "Proportion of target genes by ortholog family type")
+
+
+# 1.3) Waffle plot
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Transformación para generar los datos del Waffle (sobre 100)
+waffle_orth_GENE <- relabeled_annot_ortholog_tracheophyta_gene_level_GENE %>%
+  mutate(
+    orth_cat = case_when(
+      ortholog_family_type == "no_ortholog"      ~ "No ortholog",
+      ortholog_family_type == "same_family_only" ~ "Same family only",
+      TRUE                                       ~ "With ortholog(s)"
+    )
+  ) %>%
+  count(orth_cat) %>%
+  mutate(
+    # Calculamos el porcentaje entero para que sume 100 unidades
+    prop = n / sum(n),
+    waffle_n = round(prop * 100) 
+  )
+
+# Para usarlo en el plot, necesitamos un vector nombrado (como el que mostró)
+waffle_percent <- waffle_orth_GENE$waffle_n
+names(waffle_percent) <- waffle_orth_GENE$orth_cat
+
+# 2. Asignación de colores solicitada
+# Azul para 'No ortholog', Gris para 'Same family', Amarillo/Ocre para 'With ortholog(s)'
+col_waffle_net_dark <- c(
+  "No ortholog"      = "#5F84A2", # Azul Cobalto
+  "Same family only" = "#D1D9DB", # Gris Hielo
+  "With ortholog(s)" = "#D9A15B"  # Ocre/Amarillo
+)
+
+
+# Usando sus datos normalizados y su paleta oscura
+p_waffle_orth_dark <- waffle(waffle_percent, 
+                     rows = 20, 
+                     size = 0.5,
+                     colors = col_waffle_net_dark, 
+                     legend_pos = "bottom") +
+  coord_fixed(ratio = 1) +
+  theme_void() +
+  theme(
+    legend.position = "bottom",
+    # Estas líneas eliminan los fondos que Inkscape detecta como rectángulos
+    plot.background = element_blank(), 
+    panel.background = element_blank(),
+    legend.background = element_blank(),
+    legend.box.background = element_blank()
+  )
+
+print(p_waffle_orth_dark)
+
+col_waffle_net_ligth <- c(
+  "No ortholog"      = "#4A6FA5",
+  "Same family only" = "#dcdcdc",
+  "With ortholog(s)" = "#c24a3a"
+)
+
+# Usando sus datos normalizados y su paleta oscura
+p_waffle_orth_ligth <- waffle(waffle_percent, 
+                     rows = 20, 
+                     size = 0.5,
+                     colors = col_waffle_net_ligth, 
+                     legend_pos = "bottom") +
+  theme_void() +
+  coord_fixed(ratio = 1) +
+  theme(
+    legend.position = "bottom",
+    panel.background = element_blank(), 
+    legend.background = element_blank()
+  )
+
+
+# 1.4) Save donut and waffle plots
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the output directory
+output_dir_dist <- "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/Global_analysis_canonical_miRNAs/02-Results/08-Orthology"
+if (!dir.exists(output_dir_dist)) dir.create(output_dir_dist, recursive = TRUE)
+
+# Save the plots
+ggsave(
+  filename = file.path(output_dir_dist, "waffle_orthology_dark.pdf"), 
+  plot = p_waffle_orth_dark,
+  device = "pdf",
+  width = 5,       # Ancho en pulgadas
+  height = 5,      # Alto igual al ancho
+  units = "in",
+  dpi = 300,
+  bg = "transparent"
+)
+ggsave(
+  filename = file.path(output_dir_dist, "waffle_orthology_ligth.pdf"), 
+  plot = p_waffle_orth_ligth,
+  device = "pdf",
+  width = 5,       # Ancho en pulgadas
+  height = 5,      # Alto igual al ancho
+  units = "in",
+  dpi = 300,
+  bg = "transparent"
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Gene level — Null model for FAMILY-SPECIFIC miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 2.1) Base ortholog-pair table used to detect co-specific pairs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Base table of ortholog gene pairs (used to detect co-specific pairs at gene level)
+pairs_base_trach_GENE <- orth_pairs_targets_trach_with_fam %>%
+  dplyr::transmute(
+    Species_focal,
+    Family_focal,
+    Focal_gene_id    = Focal_gene_id,
+    Species_ortholog,
+    Family_ortholog,
+    Ortholog_gene_id = Ortholog_gene_id
+  ) %>%
+  dplyr::distinct()
+
+
+# 2.2) Build the universe: all miRNA-target genes (any class), gene level
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Universe = all genes targeted by at least one miRNA (any class)
+universe_df_GENE <- psRNAtarget_protein_tracheophyta_df %>%
+  dplyr::select(Species, GO_gene_id) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    Species_base = Species,
+    TargetID     = GO_gene_id
+  ) %>%
+  # Add plant family for each species
+  dplyr::left_join(sp2fam, by = c("Species_base" = "Species")) %>%
+  dplyr::rename(Species_family = Species_family)
+
+
+# 2.3)  Observed set: targets of family-specific miRNAs (restricted to the universe)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Observed family-specific gene targets (one row per gene)
+spec_targets_trach_GENE <- psRNAtarget_protein_tracheophyta_FamSpecific_df %>%
+  dplyr::select(Species, GO_gene_id) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    Species_base = Species,
+    TargetID     = GO_gene_id
+  )
+
+# Safety: keep only targets present in the universe
+spec_targets_universe_trach_GENE <- spec_targets_trach_GENE %>%
+  dplyr::semi_join(
+    universe_df_GENE,
+    by = c("Species_base", "TargetID")
+  )
+
+
+# 2.4)  Observed co-specific fraction (pair-based definition), gene level
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Fraction of family-specific gene targets that have ≥1 ortholog ALSO targeted by a
+# family-specific miRNA in a different plant family
+fraction_cospecific_obs_GENE <- compute_fraction_cospecific_pairs_AT_GENE_LEVEL(
+  df_specific = spec_targets_universe_trach_GENE,
+  pairs_df    = pairs_base_trach_GENE
+)
+
+fraction_cospecific_obs_GENE
+fraction_nocospecific_obs_GENE <- 1 - fraction_cospecific_obs_GENE
+
+
+# 2.5) Null model: randomize "family-specific" labels (counts per species fixed)
+# ─────────────────────────────────────────────────────────────────────────────
+
+set.seed(123)
+n_iter <- 10000
+
+# Observed number of family-specific gene targets per species
+n_targets_per_species_GENE <- spec_targets_universe_trach_GENE %>%
+  dplyr::count(Species_base, name = "n_targets")
+
+# Species eligible for simulation
+species_with_targets_GENE  <- n_targets_per_species_GENE$Species_base
+species_with_universe_GENE <- unique(universe_df_GENE$Species_base)
+species_to_use_GENE        <- intersect(species_with_targets_GENE, species_with_universe_GENE)
+
+# Named vector: n family-specific targets to sample per species at each iteration
+n_targets_vec_GENE <- n_targets_per_species_GENE %>%
+  dplyr::filter(Species_base %in% species_to_use_GENE) %>%
+  tibble::deframe()
+
+# Run simulations to generate the null distribution
+fraction_cospecific_null_GENE <- replicate(
+  n_iter,
+  run_one_simulation_AT_GENE_LEVEL(n_targets_vec_GENE, universe_df_GENE, pairs_base_trach_GENE)
+)
+fraction_cospecific_null_GENE <- fraction_cospecific_null_GENE[!is.na(fraction_cospecific_null_GENE)]
+
+
+# 2.6) Compare observed vs null distribution
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1) Definimos r (conteo de éxitos) para cada cola
+r_lower_gene <- sum(fraction_cospecific_null_GENE <= fraction_cospecific_obs_GENE)
+r_upper_gene <- sum(fraction_cospecific_null_GENE >= fraction_cospecific_obs_GENE)
+
+# 2) Definimos n (total de simulaciones válidas)
+n_gene <- length(fraction_cospecific_null_GENE)
+
+# 3) Calculamos el p-valor corregido (fórmula r+1 / n+1)
+p_value_lower_GENE <- (r_lower_gene + 1) / (n_gene + 1)
+p_value_upper_GENE <- (r_upper_gene + 1) / (n_gene + 1)
+
+null_summary_GENE <- list(
+  fraction_cospecific_observed        = fraction_cospecific_obs_GENE,
+  fraction_nocospecific_observed      = fraction_nocospecific_obs_GENE,
+  fraction_cospecific_null_mean       = mean(fraction_cospecific_null_GENE),
+  fraction_cospecific_null_sd         = stats::sd(fraction_cospecific_null_GENE),
+  p_value_observed_less_than_null     = p_value_lower_GENE,
+  p_value_observed_greater_than_null  = p_value_upper_GENE
+)
+
+null_summary_GENE
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Gene level — Null model for Specialist NON-FAMILY-SPECIFIC miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 3.1) Observed set: targets of Specialist nfs-miRNAs (restricted to the same universe)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Observed General-miRNA gene targets (one row per gene)
+nfs_targets_trach_GENE <- psrna_trach_miRNAs %>%
+  dplyr::filter(
+    Classification == "Specific",
+    !(psRNATarget_miRNA %in% miR_vector_true_specific)
+  ) %>%
+  dplyr::select(Species, GO_gene_id) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    Species_base = Species,
+    TargetID     = GO_gene_id
+  )
+
+# Safety: keep only targets present in the universe
+nfs_targets_universe_GENE <- nfs_targets_trach_GENE %>%
+  dplyr::semi_join(
+    universe_df_GENE,
+    by = c("Species_base", "TargetID")
+  )
+
+
+# 3.2) Observed co-nfs fraction (pair-based definition)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Fraction of nfs-miRNA gene targets that have ≥1 ortholog ALSO targeted by a
+# nfs miRNA in a different plant family
+fraction_cospecific_obs_nfs_GENE <- compute_fraction_cospecific_pairs_AT_GENE_LEVEL(
+  df_specific = nfs_targets_universe_GENE,
+  pairs_df    = pairs_base_trach_GENE
+)
+
+fraction_cospecific_obs_nfs_GENE
+fraction_nocospecific_obs_nfs_GENE <- 1 - fraction_cospecific_obs_nfs_GENE
+
+
+# 3.3) Null model: randomize "nfs" labels (counts per species fixed)
+# ─────────────────────────────────────────────────────────────────────────────
+
+set.seed(123)
+n_iter <- 10000
+
+# Observed number of nfs gene targets per species
+n_targets_per_species_nfs_GENE <- nfs_targets_universe_GENE %>%
+  dplyr::count(Species_base, name = "n_targets")
+
+# Species eligible for simulation
+species_with_targets_nfs_GENE   <- n_targets_per_species_nfs_GENE$Species_base
+species_with_universe_GENE      <- unique(universe_df_GENE$Species_base)
+species_to_use_nfs_GENE        <- intersect(species_with_targets_nfs_GENE, species_with_universe_GENE)
+
+# Named vector: n General targets to sample per species at each iteration
+n_targets_vec_nfs_GENE<- n_targets_per_species_nfs_GENE %>%
+  dplyr::filter(Species_base %in% species_to_use_nfs_GENE) %>%
+  tibble::deframe()
+
+# Run simulations for the null distribution
+fraction_cospecific_null_nfs_GENE <- replicate(
+  n_iter,
+  run_one_simulation_AT_GENE_LEVEL(n_targets_vec_nfs_GENE, universe_df_GENE, pairs_base_trach_GENE)
+)
+fraction_cospecific_null_nfs_GENE<- fraction_cospecific_null_nfs_GENE[!is.na(fraction_cospecific_null_nfs_GENE)]
+
+
+# 3.4) Compare observed vs null distribution
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1) Definimos r (conteo de éxitos) para cada cola
+r_lower_nfs_gene <- sum(fraction_cospecific_null_nfs_GENE <= fraction_cospecific_obs_nfs_GENE)
+r_upper_nfs_gene <- sum(fraction_cospecific_null_nfs_GENE >= fraction_cospecific_obs_nfs_GENE)
+
+# 2) Definimos n (total de simulaciones válidas)
+n_nfs_gene <- length(fraction_cospecific_null_nfs_GENE)
+
+# 3) Calculamos el p-valor corregido (fórmula r+1 / n+1)
+p_value_lower_nfs_GENE <- (r_lower_nfs_gene + 1) / (n_nfs_gene + 1)
+p_value_upper_nfs_GENE <- (r_upper_nfs_gene + 1) / (n_nfs_gene + 1)
+
+null_summary_nfs_GENE <- list(
+  fraction_cospecific_observed_nfs        = fraction_cospecific_obs_nfs_GENE,
+  fraction_nocospecific_observed_nfs      = fraction_nocospecific_obs_nfs_GENE,
+  fraction_cospecific_null_mean_nfs       = mean(fraction_cospecific_null_nfs_GENE),
+  fraction_cospecific_null_sd_nfs         = stats::sd(fraction_cospecific_null_nfs_GENE),
+  p_value_observed_less_than_null_nfs     = p_value_lower_nfs_GENE,
+  p_value_observed_greater_than_null_nfs  = p_value_upper_nfs_GENE
+)
+
+null_summary_nfs_GENE
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Gene level — Null model for GENERALIST miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 4.1) Observed set: targets of Generalist miRNAs (restricted to the same universe)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Observed General-miRNA gene targets (one row per gene)
+gen_targets_trach_GENE <- psrna_trach_miRNAs %>%
+  dplyr::filter(Classification == "General") %>%
+  dplyr::select(Species, GO_gene_id) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    Species_base = Species,
+    TargetID     = GO_gene_id
+  )
+
+# Safety: keep only targets present in the universe
+gen_targets_universe_GENE <- gen_targets_trach_GENE %>%
+  dplyr::semi_join(
+    universe_df_GENE,
+    by = c("Species_base", "TargetID")
+  )
+
+
+# 4.2) Observed co-generalist fraction (pair-based definition)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Fraction of General-miRNA gene targets that have ≥1 ortholog ALSO targeted by a
+# General miRNA in a different plant family
+fraction_cospecific_obs_gen_GENE <- compute_fraction_cospecific_pairs_AT_GENE_LEVEL(
+  df_specific = gen_targets_universe_GENE,
+  pairs_df    = pairs_base_trach_GENE
+)
+
+fraction_cospecific_obs_gen_GENE
+fraction_nocospecific_obs_gen_GENE <- 1 - fraction_cospecific_obs_gen_GENE
+
+
+# 4.3) Null model: randomize "Generalist" labels (counts per species fixed)
+# ─────────────────────────────────────────────────────────────────────────────
+
+set.seed(123)
+n_iter <- 10000
+
+# Observed number of General gene targets per species
+n_targets_per_species_gen_GENE <- gen_targets_universe_GENE %>%
+  dplyr::count(Species_base, name = "n_targets")
+
+# Species eligible for simulation
+species_with_targets_gen_GENE   <- n_targets_per_species_gen_GENE$Species_base
+species_with_universe_GENE      <- unique(universe_df_GENE$Species_base)
+species_to_use_gen_GENE        <- intersect(species_with_targets_gen_GENE, species_with_universe_GENE)
+
+# Named vector: n General targets to sample per species at each iteration
+n_targets_vec_gen_GENE<- n_targets_per_species_gen_GENE %>%
+  dplyr::filter(Species_base %in% species_to_use_gen_GENE) %>%
+  tibble::deframe()
+
+# Run simulations for the null distribution
+fraction_cospecific_null_gen_GENE <- replicate(
+  n_iter,
+  run_one_simulation_AT_GENE_LEVEL(n_targets_vec_gen_GENE, universe_df_GENE, pairs_base_trach_GENE)
+)
+fraction_cospecific_null_gen_GENE<- fraction_cospecific_null_gen_GENE[!is.na(fraction_cospecific_null_gen_GENE)]
+
+
+# 4.4) Compare observed vs null distribution
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1) Definimos r (conteo de éxitos) para cada cola
+r_lower_gen_gene <- sum(fraction_cospecific_null_gen_GENE <= fraction_cospecific_obs_gen_GENE)
+r_upper_gen_gene <- sum(fraction_cospecific_null_gen_GENE >= fraction_cospecific_obs_gen_GENE)
+
+# 2) Definimos n (total de simulaciones válidas)
+n_gen_gene <- length(fraction_cospecific_null_gen_GENE)
+
+# 3) Calculamos el p-valor corregido (fórmula r+1 / n+1)
+p_value_lower_gen_GENE <- (r_lower_gen_gene + 1) / (n_gen_gene + 1)
+p_value_upper_gen_GENE <- (r_upper_gen_gene + 1) / (n_gen_gene + 1)
+
+null_summary_gen_GENE <- list(
+  fraction_cospecific_observed_gen        = fraction_cospecific_obs_gen_GENE,
+  fraction_nocospecific_observed_gen      = fraction_nocospecific_obs_gen_GENE,
+  fraction_cospecific_null_mean_gen       = mean(fraction_cospecific_null_gen_GENE),
+  fraction_cospecific_null_sd_gen         = stats::sd(fraction_cospecific_null_gen_GENE),
+  p_value_observed_less_than_null_gen     = p_value_lower_gen_GENE,
+  p_value_observed_greater_than_null_gen  = p_value_upper_gen_GENE
+)
+
+null_summary_gen_GENE
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Gene level — Null model for INTERMEDIATE miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# 5.1) Observed set: targets of Intermediate miRNAs (restricted to the same universe)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Observed Intermediate-miRNA gene targets (one row per gene)
+int_targets_trach_GENE <- psrna_trach_miRNAs %>%
+  dplyr::filter(Classification == "Intermediate") %>%
+  dplyr::select(Species, GO_gene_id) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    Species_base = Species,
+    TargetID     = GO_gene_id
+  )
+
+# Safety: keep only targets present in the universe
+int_targets_universe_GENE <- int_targets_trach_GENE %>%
+  dplyr::semi_join(
+    universe_df_GENE,
+    by = c("Species_base", "TargetID")
+  )
+
+
+# 5.2) Observed co-intermediate fraction (pair-based definition)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Fraction of Intermediate-miRNA gene targets that have ≥1 ortholog ALSO targeted by an
+# Intermediate miRNA in a different plant family
+fraction_cospecific_obs_int_GENE <- compute_fraction_cospecific_pairs_AT_GENE_LEVEL(
+  df_specific = int_targets_universe_GENE,
+  pairs_df    = pairs_base_trach_GENE
+)
+
+fraction_cospecific_obs_int_GENE
+fraction_nocospecific_obs_int_GENE <- 1 - fraction_cospecific_obs_int_GENE
+
+
+# 5.3) Null model: randomize "Intermediate" labels (counts per species fixed)
+# ─────────────────────────────────────────────────────────────────────────────
+
+set.seed(123)
+n_iter <- 10000
+
+# Observed number of Intermediate gene targets per species
+n_targets_per_species_int_GENE <- int_targets_universe_GENE %>%
+  dplyr::count(Species_base, name = "n_targets")
+
+# Species eligible for simulation
+species_with_targets_int_GENE   <- n_targets_per_species_int_GENE$Species_base
+species_with_universe_GENE      <- unique(universe_df_GENE$Species_base)
+species_to_use_int_GENE        <- intersect(species_with_targets_int_GENE, species_with_universe_GENE)
+
+# Named vector: n Intermediate targets to sample per species at each iteration
+n_targets_vec_int_GENE<- n_targets_per_species_int_GENE %>%
+  dplyr::filter(Species_base %in% species_to_use_int_GENE) %>%
+  tibble::deframe()
+
+# Run simulations for the null distribution
+fraction_cospecific_null_int_GENE <- replicate(
+  n_iter,
+  run_one_simulation_AT_GENE_LEVEL(n_targets_vec_int_GENE, universe_df_GENE, pairs_base_trach_GENE)
+)
+fraction_cospecific_null_int_GENE<- fraction_cospecific_null_int_GENE[!is.na(fraction_cospecific_null_int_GENE)]
+
+
+# 5.4) Compare observed vs null distribution
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1) Definimos r (conteo de éxitos) para cada cola
+r_lower_int_gene <- sum(fraction_cospecific_null_int_GENE <= fraction_cospecific_obs_int_GENE)
+r_upper_int_gene <- sum(fraction_cospecific_null_int_GENE >= fraction_cospecific_obs_int_GENE)
+
+# 2) Definimos n (total de simulaciones válidas)
+n_int_gene <- length(fraction_cospecific_null_int_GENE)
+
+# 3) Calculamos el p-valor corregido (fórmula r+1 / n+1)
+p_value_lower_int_GENE <- (r_lower_int_gene + 1) / (n_int_gene + 1)
+p_value_upper_int_GENE <- (r_upper_int_gene + 1) / (n_int_gene + 1)
+
+null_summary_int_GENE <- list(
+  fraction_cospecific_observed_int        = fraction_cospecific_obs_int_GENE,
+  fraction_nocospecific_observed_int      = fraction_nocospecific_obs_int_GENE,
+  fraction_cospecific_null_mean_int       = mean(fraction_cospecific_null_int_GENE),
+  fraction_cospecific_null_sd_int         = stats::sd(fraction_cospecific_null_int_GENE),
+  p_value_observed_less_than_null_int     = p_value_lower_int_GENE,
+  p_value_observed_greater_than_null_int  = p_value_upper_int_GENE
+)
+
+null_summary_int_GENE
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Plots
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Family-specific 
+p_spec_GENE <- plot_null_vs_obs(
+  null_vec     = fraction_cospecific_null_GENE,
+  obs_value    = null_summary_GENE$fraction_cospecific_observed,
+  null_mean    = null_summary_GENE$fraction_cospecific_null_mean,
+  null_sd      = null_summary_GENE$fraction_cospecific_null_sd,
+  p_value      = null_summary_GENE$p_value_observed_less_than_null,
+  p_direction  = "(obs < null)",
+  class_label  = "miRNAs específicos de familia",
+  line_color   = "#56b5bc",
+  x_min = 10,
+  x_max = 25
+)
+
+# NON-Family-specific 
+p_nfs_GENE <- plot_null_vs_obs(
+  null_vec     = fraction_cospecific_null_nfs_GENE,
+  obs_value    = null_summary_nfs_GENE$fraction_cospecific_observed,
+  null_mean    = null_summary_nfs_GENE$fraction_cospecific_null_mean,
+  null_sd      = null_summary_nfs_GENE$fraction_cospecific_null_sd,
+  p_value      = null_summary_nfs_GENE$p_value_observed_less_than_null,
+  p_direction  = "(obs < null)",
+  class_label  = "miRNAs específicos de familia",
+  line_color   = "#56b5bc",
+  x_min = 0,
+  x_max = 20
+)
+
+# Generalist
+p_gen_GENE <- plot_null_vs_obs(
+  null_vec     = fraction_cospecific_null_gen_GENE,
+  obs_value    = null_summary_gen_GENE$fraction_cospecific_observed_gen,
+  null_mean    = null_summary_gen_GENE$fraction_cospecific_null_mean_gen,
+  null_sd      = null_summary_gen_GENE$fraction_cospecific_null_sd_gen,
+  p_value      = null_summary_gen_GENE$p_value_observed_greater_than_null_gen,
+  p_direction  = "(obs > null)",
+  class_label  = "miRNAs generales",
+  line_color   = "#af82e0",
+  x_min = 20,
+  x_max = 35
+)
+
+# Intermediate
+p_int_GENE <- plot_null_vs_obs(
+  null_vec     = fraction_cospecific_null_int_GENE,
+  obs_value    = null_summary_int_GENE$fraction_cospecific_observed_int,
+  null_mean    = null_summary_int_GENE$fraction_cospecific_null_mean_int,
+  null_sd      = null_summary_int_GENE$fraction_cospecific_null_sd_int,
+  p_value      = null_summary_int_GENE$p_value_observed_greater_than_null_int,
+  p_direction  = "(obs > null)",
+  class_label  = "miRNAs intermedios",
+  line_color   = "#e082b5",
+  x_min = 15,
+  x_max = 30
+)
+
+# Print plots
+p_spec_GENE
+p_int_GENE
+p_gen_GENE
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7) Save the output
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the output directory
+if (!dir.exists(odir_famspec_orth_gene)) dir.create(odir_famspec_orth_gene, recursive = TRUE)
+
+# Save the plots
+ggsave(
+  filename = file.path(odir_famspec_orth_gene, "01-Null_distribution_famspecific_GENE.pdf"),
+  plot = p_spec_GENE,
+  width = 10,
+  height = 10
+)
+ggsave(
+  filename = file.path(odir_famspec_orth_gene, "02-Null_distribution_intermediate_GENE.pdf"),
+  plot = p_int_GENE,
+  width = 10,
+  height = 10
+)
+ggsave(
+  filename = file.path(odir_famspec_orth_gene, "03-Null_distribution_generalist_GENE.pdf"),
+  plot = p_gen_GENE,
+  width = 10,
+  height = 10
+)
+
+```
+
+# 4. Checkpoint. Save objects
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Save objects
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Saving the vector psRNAtarget_protein_tracheophyta_df
+saveRDS(psRNAtarget_protein_tracheophyta_df,file = file.path(checkpoint_orthology_dir, "psRNAtarget_protein_tracheophyta_df.rds"))
+saveRDS(psRNAtarget_protein_tracheophyta_FamSpecific_df,file = file.path(checkpoint_orthology_dir, "psRNAtarget_protein_tracheophyta_FamSpecific_df.rds"))
+```

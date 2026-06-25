@@ -1,0 +1,22 @@
+# InterProScan output files
+
+This directory contains the protein domain annotation tables generated from InterProScan analyses of predicted miRNA targets. Three tab-separated files are expected, corresponding to the different miRNA response groups analyzed in the study.
+
+Expected file names:
+
+```text
+targets_multifamily_Generalist.tsv
+targets_multifamily_Intermediate.tsv
+targets_multifamily_famSpec.tsv
+```
+
+Example table format:
+
+```text
+Protein_Accession	MD5	Length	Analysis	Signature_Accession	Signature_Description	Start	End	Score	Status	Date	InterPro_Accession	InterPro_Description	GO_Annotations	Pathway_Annotations
+PAC:32956007.CDS.1	dc3c6e0e231d9701a80f540a25f853ed	258	ProSiteProfiles	PS50222	EF-hand calcium-binding domain profile.	222	257	11.528597	T	30-04-2026	IPR002048	EF-hand domain	GO:0005509(InterPro)	Reactome:R-BTA-111447|Reactome:R-BTA-114508|Reactome:R-BTA-114608|...
+PAC:32956007.CDS.1	dc3c6e0e231d9701a80f540a25f853ed	258	CDD	cd00051	EFh	113	173	1.49115E-19	T	30-04-2026	IPR002048	EF-hand domain	GO:0005509(InterPro)	Reactome:R-BTA-111447|Reactome:R-BTA-114508|Reactome:R-BTA-114608|...
+PAC:32956007.CDS.1	dc3c6e0e231d9701a80f540a25f853ed	258	Gene3D	G3DSA:1.10.238.10	-	186	256	2.7E-21	T	30-04-2026	-	-	-	-
+```
+
+Long pathway annotation fields were shortened here using `...` for readability.

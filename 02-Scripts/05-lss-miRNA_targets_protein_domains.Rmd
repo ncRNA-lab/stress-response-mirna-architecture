@@ -1,0 +1,756 @@
+---
+title: "Global_analysis"
+author: "Antonio"
+date: "2025-07-02"
+output: html_document
+---
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load core libraries (suppressing startup messages)
+suppressMessages({
+  library(dplyr)
+  library(here)
+  library(purrr)
+  library(stringr)
+  library(readr)
+  library(writexl)
+})
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+source("R/00-Config.R")
+source(here("R", "05-Functions_PD.R"))
+
+```
+
+
+# 1. Data Loading
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Create required dataframes and vectors using input paths
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1.1) Create species metadata dataframe
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Species info dataframe
+sp_names <- read.csv(species_name_path, sep = ";", header = TRUE, check.names = FALSE)
+colnames(sp_names) <- c('Species_id', 'Species', 'Species_category', 'Species_classification', 'Species_family')
+
+
+# 1.2) Objects from 01-Dataset_overview.Rmd
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Load the checkpoint object (info_table_summary)
+info_table_summary <- readRDS(file.path(checkpoint_data_overview_dir, "info_table_summary.rds"))
+
+# 1.3) Objects from 03-miRNA_classification.Rmd
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Load the list miRNA_class_list
+miRNA_class_list         <- readRDS(file.path(checkpoint_classification_dir, "01-miRNA_class_list.rds"))
+
+# Load the Family-specific miRNA vector
+miR_vector_true_specific <- readRDS(file.path(checkpoint_classification_dir, "02-miR_vector_true_specific.rds"))
+
+# Create Generalist miRNA vector using miRNA_class_list$table
+miR_vector_generalist <- miRNA_class_list$table %>%
+  filter(Classification == "General") %>%
+  pull(miRNAs)
+
+# Create Generalist miRNA vector using miRNA_class_list$table
+miR_vector_intermediate <- miRNA_class_list$table %>%
+  filter(Classification == "Intermediate") %>%
+  pull(miRNAs)
+
+
+# 1.4) Objects from 04-lss-miRNA_targets_orthology.Rmd
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Load psRNAtarget_protein_tracheophyta_df
+psRNAtarget_protein_tracheophyta_df <- readRDS(file.path(checkpoint_orthology_dir, "psRNAtarget_protein_tracheophyta_df.rds"))
+
+```
+
+
+# Create input files for InterProScan
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Run only if at least one FASTA file does not exist
+# ─────────────────────────────────────────────────────────────────────────────
+
+fasta_files <- c(
+  fasta_for_interproscan_Generalist_path,
+  fasta_for_interproscan_Intermediate_path,
+  fasta_for_interproscan_famSpec_path
+)
+
+if (!all(file.exists(fasta_files))) {
+  
+  # ─────────────────────────────────────────────────────────────────────────────
+  # 2) Create a miRNA-Target-Species dataframe for each group
+  # ─────────────────────────────────────────────────────────────────────────────
+  
+  # Build the Generalist miRNA target table (species × miRNA × target)
+  species_annot_Generalist_miRNA <- build_miRNA_target_table(
+    input_directory_path = psrnatarget_dir_path,
+    miRNA_class_list = miRNA_class_list,
+    miRNA_vector = miR_vector_generalist,
+    sp_names = sp_names
+  )
+  
+  # Build the ALL miRNA target table (species × miRNA × target)
+  species_annot_Intermediate_miRNA <- build_miRNA_target_table(
+    input_directory_path = psrnatarget_dir_path,
+    miRNA_class_list = miRNA_class_list,
+    miRNA_vector = miR_vector_intermediate,
+    sp_names = sp_names
+  )
+  
+  # Build the family-specific miRNA target table (species × miRNA × target)
+  species_annot_famSpec_fam <- build_miRNA_target_table(
+    input_directory_path = psrnatarget_dir_path,
+    miRNA_class_list = miRNA_class_list,
+    miRNA_vector = miR_vector_true_specific,
+    sp_names = sp_names
+  )
+  
+  # ─────────────────────────────────────────────────────────────────────────────
+  # 2) Build Fasta Inputs for InterProScan
+  # ─────────────────────────────────────────────────────────────────────────────
+  
+  # Create the FASTA and keymap for InterProScan (ALL)
+  build_interproscan_inputs_Generalist_out <- build_interproscan_inputs(
+    proteomes_dir             = pep_dir_path,
+    fa_out                    = fasta_for_interproscan_Generalist_path,
+    keymap_out                = interproscan_keymap_Generalist_path,
+    species_annot_famSpec_fam = species_annot_Generalist_miRNA,
+    sp_names                  = sp_names,
+    targets_csv               = for_interproscan_in_csv_Generalist_path
+  )
+  
+  # Create the FASTA and keymap for InterProScan (ALL)
+  build_interproscan_inputs_Intermediate_out <- build_interproscan_inputs(
+    proteomes_dir             = pep_dir_path,
+    fa_out                    = fasta_for_interproscan_Intermediate_path,
+    keymap_out                = interproscan_keymap_Intermediate_path,
+    species_annot_famSpec_fam = species_annot_Intermediate_miRNA,
+    sp_names                  = sp_names,
+    targets_csv               = for_interproscan_in_csv_Intermediate_path
+  )
+  
+  # Create the FASTA and keymap for InterProScan (Family-specific)
+  build_interproscan_inputs_famSpec_out <- build_interproscan_inputs(
+    proteomes_dir             = pep_dir_path,
+    fa_out                    = fasta_for_interproscan_famSpec_path,
+    keymap_out                = interproscan_keymap_famSpec_path,
+    species_annot_famSpec_fam = species_annot_famSpec_fam,
+    sp_names                  = sp_names,
+    targets_csv               = for_interproscan_in_csv_famSpec_path
+  )
+  
+} else {
+  print("All FASTA files already exist. Skipping generation.")
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) InterProScan execution command
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ./interproscan.sh \
+#   -i ../interproscan_inputs/targets_multifamily.fa \
+#   -b ../08-InterProScan_results/targets_multifamily  \
+#   -f TSV,GFF3 \
+#   --goterms \
+#   --iprlookup \
+#   --pathways \
+#   -t p \
+#   --cpu 10 \
+#   -T ../interproscan_temp
+
+```
+
+# 2. Data Integration and Master Table Construction
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Create a MasterTable with cDNA, Pep, psRNATarget, GO terms and InterProScan
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist miRNAs
+cdna_pep_psRNATarget_go_interproscan_Generalist_df <- build_master_table_all_sources(
+  cdna_dir_path        = cdna_dir_path,
+  pep_dir_path         = pep_dir_path,
+  psrnatarget_dir_path = psrnatarget_dir_path,
+  go_terms_dir_path    = go_dir_path,
+  interpro_tsv_path    = interproscan_tsv_Generalist_path,
+  interpro_keymap_path = interproscan_keymap_Generalist_path,
+  mirna_vector         = miR_vector_generalist
+)
+
+
+# Intermediate miRNAs
+cdna_pep_psRNATarget_go_interproscan_Intermediate_df <- build_master_table_all_sources(
+  cdna_dir_path        = cdna_dir_path,
+  pep_dir_path         = pep_dir_path,
+  psrnatarget_dir_path = psrnatarget_dir_path,
+  go_terms_dir_path    = go_dir_path,
+  interpro_tsv_path    = interproscan_tsv_Intermediate_path,
+  interpro_keymap_path = interproscan_keymap_Intermediate_path,
+  mirna_vector         = miR_vector_intermediate
+)
+
+
+# Family-specific miRNAs
+cdna_pep_psRNATarget_go_interproscan_famSpec_df <- build_master_table_all_sources(
+  cdna_dir_path        = cdna_dir_path,
+  pep_dir_path         = pep_dir_path,
+  psrnatarget_dir_path = psrnatarget_dir_path,
+  go_terms_dir_path    = go_dir_path,
+  interpro_tsv_path    = interproscan_tsv_famSpec_path,
+  interpro_keymap_path = interproscan_keymap_famSpec_path,
+  mirna_vector         = miR_vector_true_specific
+)
+```
+
+
+# 3. Prepare dataframes for biotic-only and abiotic-only
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Read all .unique.tsv files across species and projects
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Find all .unique.tsv files recursively across all species and projects
+unique_files <- list.files(
+  path       = dea_anno_dir_path,
+  pattern    = "\\.unique\\.tsv$",
+  recursive  = TRUE,
+  full.names = TRUE
+)
+file_metadata <- purrr::map_dfr(unique_files, extract_metadata_from_DEA_annotated_file)
+
+# Iterate over all files and bind into a single dataframe
+mirna_iso_raw <- purrr::pmap_dfr(
+  list(
+    filepath = file_metadata$filepath,
+    species  = file_metadata$Species,
+    project  = file_metadata$Project,
+    full_id  = file_metadata$full_id
+  ),
+  read_DEA_annotated_as_df
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Filter to keep only projects present in info_table_summary
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 2.1) Keep only rows where Project matches a Comparison_id in info_table_summary
+mirna_iso_filtered <- mirna_iso_raw %>%
+  dplyr::filter(full_id %in% info_table_summary$Comparsion_id)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Annotate with SIA_category from info_table_summary
+# ─────────────────────────────────────────────────────────────────────────────
+
+mirna_iso_annotated <- mirna_iso_filtered %>%
+  dplyr::left_join(
+    info_table_summary %>% dplyr::select(Comparsion_id, SIA_category),
+    by = c("full_id" = "Comparsion_id")
+  )
+mirna_iso_annotated$Species <- gsub("_", " ", mirna_iso_annotated$Species)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Build abiotic and biotic ISO sets
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 4.1) Distinct triplets Species + miRNA_fam + UID per category
+abiotic_isos <- mirna_iso_annotated %>%
+  dplyr::filter(SIA_category == "Abiotic") %>%
+  dplyr::select(Species, miRNA_fam, UID) %>%
+  dplyr::distinct()
+
+biotic_isos <- mirna_iso_annotated %>%
+  dplyr::filter(SIA_category == "Biotic") %>%
+  dplyr::select(Species, miRNA_fam, UID) %>%
+  dplyr::distinct()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Filter main dataframes by Species + miRNA_fam + ISO
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 5.1) Generalist miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+cdna_pep_psRNATarget_go_interproscan_Generalist_abiotic_df <- cdna_pep_psRNATarget_go_interproscan_Generalist_df %>%
+  dplyr::semi_join(
+    abiotic_isos,
+    by = c("Species", "psRNATarget_iso" = "UID")
+  )
+
+cdna_pep_psRNATarget_go_interproscan_Generalist_biotic_df <- cdna_pep_psRNATarget_go_interproscan_Generalist_df %>%
+  dplyr::semi_join(
+    biotic_isos,
+    by = c("Species", "psRNATarget_iso" = "UID")
+  )
+
+# 5.2) Intermediate miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+cdna_pep_psRNATarget_go_interproscan_Intermediate_abiotic_df <- cdna_pep_psRNATarget_go_interproscan_Intermediate_df %>%
+  dplyr::semi_join(
+    abiotic_isos,
+    by = c("Species", "psRNATarget_iso" = "UID")
+  )
+
+cdna_pep_psRNATarget_go_interproscan_Intermediate_biotic_df <- cdna_pep_psRNATarget_go_interproscan_Intermediate_df %>%
+  dplyr::semi_join(
+    biotic_isos,
+    by = c("Species", "psRNATarget_iso" = "UID")
+  )
+
+
+# 5.3) Family-specific miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+cdna_pep_psRNATarget_go_interproscan_famSpec_abiotic_df <- cdna_pep_psRNATarget_go_interproscan_famSpec_df %>%
+  dplyr::semi_join(
+    abiotic_isos,
+    by = c("Species", "psRNATarget_iso" = "UID")
+  )
+
+cdna_pep_psRNATarget_go_interproscan_famSpec_biotic_df <- cdna_pep_psRNATarget_go_interproscan_famSpec_df %>%
+  dplyr::semi_join(
+    biotic_isos,
+    by = c("Species", "psRNATarget_iso" = "UID")
+  )
+```
+
+
+# 4. Run Protein domain RRI analysis
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) RUN Protein Domain RRI analysis
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist
+res_generalist <- run_domain_rri_analysis(
+  interpro_df = cdna_pep_psRNATarget_go_interproscan_Generalist_df,
+  sp_names = sp_names,
+  output_dir = odir_famspec_dom_path,
+  dataset_label = "Generalist",
+  make_conservation_plot = TRUE,
+  make_stability_plot = TRUE,
+  color_plots = "#af82e0",
+  plot_width = 6
+)
+
+# Intermediate
+res_intermediate <- run_domain_rri_analysis(
+  interpro_df = cdna_pep_psRNATarget_go_interproscan_Intermediate_df,
+  sp_names = sp_names,
+  output_dir = odir_famspec_dom_path,
+  dataset_label = "Intermediate",
+  make_conservation_plot = TRUE,
+  make_stability_plot = TRUE,
+  color_plots = "#e082b5",
+  plot_width = 6
+)
+
+# Family-specific
+res_famspec <- run_domain_rri_analysis(
+  interpro_df = cdna_pep_psRNATarget_go_interproscan_famSpec_df,
+  sp_names = sp_names,
+  output_dir = odir_famspec_dom_path,
+  dataset_label = "FamilySpecific",
+  make_conservation_plot = TRUE,
+  make_stability_plot = TRUE,
+  color_plots = "#56b5bc"
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Required dataframes for network creation
+# ─────────────────────────────────────────────────────────────────────────────
+
+df_importance_domains_generalist <- res_generalist$df_importance_domains
+df_importance_domains_intermediate <- res_intermediate$df_importance_domains
+df_importance_domains_famspec <- res_famspec$df_importance_domains
+```
+
+# 5. Protein Domain Enrichment Analysis
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Run domain enrichment analysis per species (All, biotic-only, abiotic-only)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Species order
+species_order <- c("Actinidia chinensis", "Cucumis melo", "Arabidopsis thaliana", "Brassica napus", "Brassica rapa", "Glycine max", "Medicago truncatula", "Capsicum annuum", "Solanum lycopersicum", "Solanum tuberosum", "Vitis vinifera", "Musa acuminata", "Oryza sativa", "Triticum aestivum", "Zea mays")
+
+
+# All miRNAs (no stress category filter)
+prot_domain_enrichment_all <- run_domain_enrichment_per_species(
+  interpro_list = list(
+    Generalist     = cdna_pep_psRNATarget_go_interproscan_Generalist_df,
+    Intermediate   = cdna_pep_psRNATarget_go_interproscan_Intermediate_df,
+    FamilySpecific = cdna_pep_psRNATarget_go_interproscan_famSpec_df
+  ),
+  sp_names   = sp_names,
+  species_order = species_order,
+  output_dir = odir_famspec_dom_path,
+  domain_db  = "Pfam",
+  plot_width = 6,
+  plot_height = 6
+)
+
+# Biotic stress-responsive miRNAs only
+prot_domain_enrichment_biotic <- run_domain_enrichment_per_species(
+  interpro_list = list(
+    Generalist_biotic     = cdna_pep_psRNATarget_go_interproscan_Generalist_biotic_df,
+    Intermediate_biotic   = cdna_pep_psRNATarget_go_interproscan_Intermediate_biotic_df,
+    FamilySpecific_biotic = cdna_pep_psRNATarget_go_interproscan_famSpec_biotic_df
+  ),
+  sp_names   = sp_names,
+  species_order = species_order,
+  output_dir = odir_famspec_dom_path,
+  domain_db  = "Pfam",
+  col_group = c("Generalist_biotic" = "#af82e0",
+                "Intermediate_biotic" = "#e082b5",
+                "FamilySpecific_biotic" = "#56b5bc"
+    )
+)
+
+# Abiotic stress-responsive miRNAs only
+prot_domain_enrichment_abiotic <- run_domain_enrichment_per_species(
+  interpro_list = list(
+    Generalist_abiotic     = cdna_pep_psRNATarget_go_interproscan_Generalist_abiotic_df,
+    Intermediate_abiotic   = cdna_pep_psRNATarget_go_interproscan_Intermediate_abiotic_df,
+    FamilySpecific_abiotic = cdna_pep_psRNATarget_go_interproscan_famSpec_abiotic_df
+  ),
+  sp_names   = sp_names,
+  species_order = species_order,
+  output_dir = odir_famspec_dom_path,
+  domain_db  = "Pfam",
+  col_group = c("Generalist_abiotic" = "#af82e0",
+                "Intermediate_abiotic" = "#e082b5",
+                "FamilySpecific_abiotic" = "#56b5bc"
+    )
+)
+```
+
+
+# 6. Checkpoint. Save objects
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Save objects
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Saving the master dataframes for Generalist, Intermediate and Family-specific
+saveRDS(cdna_pep_psRNATarget_go_interproscan_Generalist_df,  file = file.path(checkpoint_protein_domains_dir, "01-cdna_pep_psRNATarget_go_ipr_Generalist.rds"))
+saveRDS(cdna_pep_psRNATarget_go_interproscan_Intermediate_df,file = file.path(checkpoint_protein_domains_dir, "02-cdna_pep_psRNATarget_go_ipr_Intermediate.rds"))
+saveRDS(cdna_pep_psRNATarget_go_interproscan_famSpec_df,     file = file.path(checkpoint_protein_domains_dir, "03-cdna_pep_psRNATarget_go_ipr_Famspec.rds"))
+
+# Saving the protein domain representation dataframes
+saveRDS(df_importance_domains_generalist,file = file.path(checkpoint_protein_domains_dir, "01-Protein_domain_representation_Gen_df.rds"))
+saveRDS(df_importance_domains_intermediate,file = file.path(checkpoint_protein_domains_dir, "02-Protein_domain_representation_Int_df.rds"))
+saveRDS(df_importance_domains_famspec,file = file.path(checkpoint_protein_domains_dir, "03-Protein_domain_representation_df_Famspec.rds"))
+
+# Saving the protein domain enrichment results
+saveRDS(prot_domain_enrichment_all$enriched_one_vs_rest, file = file.path(checkpoint_protein_domains_dir, "04-Protein_domain_enrichment_df.rds"))
+
+```
+
+# 7. Data export for manuscript preparation
+
+```{r}
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Build Protein domain dataframes
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1.1) FamSpec
+# ─────────────────────────────────────────────────────────────────────────────
+
+df_domains_famspec <- res_famspec$df_importance_domains_ge_min %>%
+  dplyr::select(
+    ipr_acc,
+    ipr_desc,
+    n_species,
+    n_families,
+    median_rri_genes,
+    mad_rri_genes
+  ) %>%
+  dplyr::rename(
+    "InterPro accession" = ipr_acc,
+    "Domain description" = ipr_desc,
+    "Species (n)" = n_species,
+    "Plant families (n)" = n_families,
+    "Median DRRI" = median_rri_genes,
+    "MAD DRRI" = mad_rri_genes
+  ) %>%
+  mutate(
+    `InterPro accession` = ifelse(
+      `InterPro accession` == "IPRXXXX",
+      "DRRDIDS",
+      `InterPro accession`
+    )
+  ) %>%
+  group_by(`Plant families (n)`) %>%
+  mutate(
+    `Global median DRRI` = median(`Median DRRI`, na.rm = TRUE)
+  ) %>%
+  ungroup() %>%
+  arrange(
+    desc(`Plant families (n)`),
+    desc(`Species (n)`),
+    desc(`Median DRRI`)
+  )
+
+
+# 1.2) Generalist
+# ─────────────────────────────────────────────────────────────────────────────
+
+df_domains_generalist <- res_generalist$df_importance_domains_ge_min %>%
+  dplyr::select(
+    ipr_acc,
+    ipr_desc,
+    n_species,
+    n_families,
+    median_rri_genes,
+    mad_rri_genes
+  ) %>%
+  dplyr::rename(
+    "InterPro accession" = ipr_acc,
+    "Domain description" = ipr_desc,
+    "Species (n)" = n_species,
+    "Plant families (n)" = n_families,
+    "Median DRRI" = median_rri_genes,
+    "MAD DRRI" = mad_rri_genes
+  ) %>%
+  mutate(
+    `InterPro accession` = ifelse(
+      `InterPro accession` == "IPRXXXX",
+      "DRRDIDS",
+      `InterPro accession`
+    )
+  ) %>%
+  group_by(`Plant families (n)`) %>%
+  mutate(
+    `Global median DRRI` = median(`Median DRRI`, na.rm = TRUE)
+  ) %>%
+  ungroup() %>%
+  arrange(
+    desc(`Plant families (n)`),
+    desc(`Species (n)`),
+    desc(`Median DRRI`)
+  )
+
+
+# 1.3) Intermediate
+# ─────────────────────────────────────────────────────────────────────────────
+
+df_domains_intermediate <- res_intermediate$df_importance_domains_ge_min %>%
+  dplyr::select(
+    ipr_acc,
+    ipr_desc,
+    n_species,
+    n_families,
+    median_rri_genes,
+    mad_rri_genes
+  ) %>%
+  dplyr::rename(
+    "InterPro accession" = ipr_acc,
+    "Domain description" = ipr_desc,
+    "Species (n)" = n_species,
+    "Plant families (n)" = n_families,
+    "Median DRRI" = median_rri_genes,
+    "MAD DRRI" = mad_rri_genes
+  ) %>%
+  mutate(
+    `InterPro accession` = ifelse(
+      `InterPro accession` == "IPRXXXX",
+      "DRRDIDS",
+      `InterPro accession`
+    )
+  ) %>%
+  group_by(`Plant families (n)`) %>%
+  mutate(
+    `Global median DRRI` = median(`Median DRRI`, na.rm = TRUE)
+  ) %>%
+  ungroup() %>%
+  arrange(
+    desc(`Plant families (n)`),
+    desc(`Species (n)`),
+    desc(`Median DRRI`)
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Build Fisher test dataframes
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1.0) Build IPR accession lookup table (ipr_acc <-> ipr_desc)
+# ─────────────────────────────────────────────────────────────────────────────
+ipr_lookup <- bind_rows(
+  prot_domain_enrichment_all$counts_list$Generalist,
+  prot_domain_enrichment_all$counts_list$Intermediate,
+  prot_domain_enrichment_all$counts_list$FamilySpecific
+) %>%
+  dplyr::select(ipr_acc, ipr_desc) %>%
+  distinct()
+
+
+# 2.1) All
+# ─────────────────────────────────────────────────────────────────────────────
+fisher_table_paper_all <- prot_domain_enrichment_all$enriched_one_vs_rest %>%
+  left_join(sp_names %>% dplyr::select(Species, Species_family), by = "Species") %>%
+  left_join(ipr_lookup, by = "ipr_desc") %>%
+  dplyr::select(
+    Species,
+    Species_family,
+    ipr_acc,
+    ipr_desc,
+    group,
+    odds_ratio,
+    p_adj
+  ) %>%
+  dplyr::rename(
+    `Species` = Species,
+    `Family` = Species_family,
+    `IPR accession` = ipr_acc,
+    `Protein domain` = ipr_desc,
+    `Target category` = group,
+    `Odds ratio` = odds_ratio,
+    `FDR` = p_adj
+  ) %>%
+  mutate(
+    `Target category` = dplyr::recode(`Target category`,
+      "FamilySpecific" = "Lineage specific"
+    ),
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRD",
+      `IPR accession`
+    ) 
+  ) %>%
+  arrange(
+    factor(`Target category`, levels = c("Generalist", "Intermediate", "Lineage specific")),
+    Family,
+    Species,
+    `Protein domain`
+  )
+
+# 2.2) Biotic
+# ─────────────────────────────────────────────────────────────────────────────
+fisher_table_paper_biotic <- prot_domain_enrichment_biotic$enriched_one_vs_rest %>%
+  left_join(sp_names %>% dplyr::select(Species, Species_family), by = "Species") %>%
+  left_join(ipr_lookup, by = "ipr_desc") %>%
+  dplyr::select(
+    Species,
+    Species_family,
+    ipr_acc,
+    ipr_desc,
+    group,
+    odds_ratio,
+    p_adj
+  ) %>%
+  dplyr::rename(
+    `Species` = Species,
+    `Family` = Species_family,
+    `IPR accession` = ipr_acc,
+    `Protein domain` = ipr_desc,
+    `Target category` = group,
+    `Odds ratio` = odds_ratio,
+    `FDR` = p_adj
+  ) %>%
+  mutate(
+    `Target category` = dplyr::recode(`Target category`,
+      "FamilySpecific" = "Lineage specific"
+    ),
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRD",
+      `IPR accession`
+    ) 
+  ) %>%
+  arrange(
+    factor(`Target category`, levels = c("Generalist", "Intermediate", "Lineage specific")),
+    Family,
+    Species,
+    `Protein domain`
+  )
+
+# 2.3) Abiotic
+# ─────────────────────────────────────────────────────────────────────────────
+fisher_table_paper_abiotic <- prot_domain_enrichment_abiotic$enriched_one_vs_rest %>%
+  left_join(sp_names %>% dplyr::select(Species, Species_family), by = "Species") %>%
+  left_join(ipr_lookup, by = "ipr_desc") %>%
+  dplyr::select(
+    Species,
+    Species_family,
+    ipr_acc,
+    ipr_desc,
+    group,
+    odds_ratio,
+    p_adj
+  ) %>%
+  dplyr::rename(
+    `Species` = Species,
+    `Family` = Species_family,
+    `IPR accession` = ipr_acc,
+    `Protein domain` = ipr_desc,
+    `Target category` = group,
+    `Odds ratio` = odds_ratio,
+    `FDR` = p_adj
+  ) %>%
+  mutate(
+    `Target category` = dplyr::recode(`Target category`,
+      "FamilySpecific" = "Lineage specific"
+    ),
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRD",
+      `IPR accession`
+    ) 
+  ) %>%
+  arrange(
+    factor(`Target category`, levels = c("Generalist", "Intermediate", "Lineage specific")),
+    Family,
+    Species,
+    `Protein domain`
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Save to excel
+# ─────────────────────────────────────────────────────────────────────────────
+
+write_xlsx(df_domains_famspec, path = paste0(paper_out_dir, "/05-FamilySpecific_miRNA_TargetDomains_RRI.xlsx"))
+write_xlsx(df_domains_generalist, path = paste0(paper_out_dir, "/06-Generalist_miRNA_TargetDomains_RRI.xlsx"))
+write_xlsx(df_domains_intermediate, path = paste0(paper_out_dir, "/07-Intermediate_miRNA_TargetDomains_RRI.xlsx"))
+write_xlsx(fisher_table_paper_all, path = paste0(paper_out_dir, "/08-Enriched_TargetDomains_All_miRNAs.xlsx"))
+write_xlsx(fisher_table_paper_biotic, path = paste0(paper_out_dir, "/09-Enriched_TargetDomains_BioticResponsive_miRNAs.xlsx"))
+write_xlsx(fisher_table_paper_abiotic, path = paste0(paper_out_dir, "/10-Enriched_TargetDomains_AbioticResponsive_miRNAs.xlsx"))
+
+```

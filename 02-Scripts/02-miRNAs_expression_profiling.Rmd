@@ -1,0 +1,445 @@
+---
+title: "Global_analysis"
+author: "Antonio"
+date: "2025-07-02"
+output: html_document
+---
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load core libraries (suppressing startup messages)
+suppressMessages({
+  library(here)
+  library(dplyr)
+  library(tidyr)
+  library(tibble)
+  library(ggplot2)
+  library(scales)
+  library(colorspace)
+  library(ggpubr)
+  library(writexl)
+})
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+source("R/00-Config.R")
+source(here("R", "02-Functions_EP.R"))
+
+```
+
+# 2. Data Loading
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Create required dataframes using input paths
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Minimum number of DE miRNA families
+MIN_FAMILIES = 10
+
+# Create a simplified log2fc matrix (-1, 0, 1)
+simp_log2fc_matrix <- generate_simp_log2fc_matrix(
+  pre_abs_table_path = pre_abs_table_path,
+  log2fc_table_path = log2fc_table_path,
+  min_families = MIN_FAMILIES
+)
+
+# Load the checkpoint object (info_table_summary)
+info_table_summary <- readRDS(paste0(checkpoint_data_overview_dir, "/info_table_summary.rds"))
+
+```
+
+# 3. Experssion profiling across stress events
+
+## 3.1. Boxplots all
+
+```{r}
+# ═════════════════════════════════════════════════════════════════════════════
+#                                  LIBRARIES
+# ═════════════════════════════════════════════════════════════════════════════
+
+suppressMessages({
+  library(dplyr)
+  library(tidyr)
+  library(ggplot2)
+  library(scales)
+  library(colorspace)
+  library(car)
+  library(effectsize)
+  library(ggpubr)
+})
+
+# 1) Prepare data: up/down counts per event + log2(up/down) ratio
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Convert the simplified matrix to a base matrix for efficient counting
+mat <- as.matrix(simp_log2fc_matrix)
+
+# Count, for each event (column), how many families are called up (+1) or down (-1)
+up_counts   <- colSums(mat ==  1, na.rm = TRUE)
+down_counts <- colSums(mat == -1, na.rm = TRUE)
+
+# Build a per-event table with up/down counts
+df_ratio <- tibble(
+  Id   = names(up_counts),
+  up   = as.integer(up_counts),
+  down = as.integer(down_counts)
+)
+
+# Add a pseudo-count to avoid division by zero in events with 0 up or 0 down calls
+eps <- 0.5
+
+# Compute the up/down ratio and the corresponding log2-ratio for each event
+df_plot <- df_ratio %>%
+  mutate(
+    ratio_up_down = (up + eps) / (down + eps),
+    log2_ratio    = log2(ratio_up_down)
+  ) %>%
+  # Attach experimental metadata (species, stress class, etc.) for grouping
+  left_join(info_table_summary, by = "Id")
+
+# If stress category is not available, fall back to Treatment (keeps downstream plots working)
+if (!("SIA_category" %in% colnames(df_plot))) {
+  df_plot <- df_plot %>% mutate(SIA_category = Treatment)
+}
+
+# 2) Plot A: global distribution across all events
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Collapse all events into a single group to show the overall distribution
+df_global <- df_plot %>% mutate(All = "All")
+
+# Define a single neutral color for the global plot
+col_fill_all <- c(All = "#D3D3D3")
+col_edge_all <- darken(col_fill_all["All"], 0.4)
+
+# Build the global plot
+p_all <- make_box_violin_manual_colors(
+  df       = df_global,
+  xvar     = "All",
+  col_fill = col_fill_all,
+  col_edge = col_edge_all,
+  order_by_median = FALSE
+)
+
+# 5) Plot B: distribution by Species
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define a terracotta base color and derive two tones for dicots vs monocots
+spc_base    <- "#f2a97c"
+col_dicot   <- lighten(spc_base, 0.60)
+col_monocot <- spc_base
+
+# Compute per-species medians and order species within each clade
+species_order_df <- df_plot %>%
+  group_by(Species_classification, Species) %>%
+  summarise(m = median(log2_ratio, na.rm = TRUE), .groups = "drop") %>%
+  arrange(Species_classification, m)
+
+species_levels <- species_order_df$Species
+
+# Map each species name to a clade-based fill color
+col_fill_species <- df_plot %>%
+  distinct(Species, Species_classification) %>%
+  mutate(fill = ifelse(Species_classification == "Dicotyledon", col_dicot, col_monocot)) %>%
+  dplyr::select(Species, fill) %>%
+  deframe()
+
+col_edge_species <- darken(col_fill_species, 0.4)
+
+df_plot_species <- df_plot %>%
+  mutate(Species = factor(Species, levels = species_levels))
+
+p_species <- make_box_violin_manual_colors(
+  df       = df_plot_species,
+  xvar     = "Species",
+  col_fill = col_fill_species,
+  col_edge = col_edge_species,
+  order_by_median = FALSE
+)
+
+p_species$plot <- p_species$plot + theme(axis.text.x = element_text(face = "italic"))
+
+# 6) Plot C: distribution by stress classification
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define a blue base color and derive two tones for abiotic vs biotic categories
+sia_base    <- "#78aeef"
+col_abiotic <- lighten(sia_base, 0.60)
+col_biotic  <- sia_base
+
+# Compute per-stress medians and order stresses within each category
+sia_order_df <- df_plot %>%
+  group_by(SIA_category, SIA_classification) %>%
+  summarise(m = median(log2_ratio, na.rm = TRUE), .groups = "drop") %>%
+  arrange(SIA_category, m)
+
+sia_levels <- sia_order_df$SIA_classification
+
+# Map each stress classification to an abiotic/biotic-based fill color
+col_fill_sia_class <- df_plot %>%
+  distinct(SIA_classification, SIA_category) %>%
+  mutate(fill = ifelse(SIA_category == "Abiotic", col_abiotic, col_biotic)) %>%
+  dplyr::select(SIA_classification, fill) %>%
+  deframe()
+
+col_edge_sia_class <- darken(col_fill_sia_class, 0.4)
+
+df_plot_sia_class <- df_plot %>%
+  mutate(SIA_classification = factor(SIA_classification, levels = sia_levels))
+
+p_stress_class <- make_box_violin_manual_colors(
+  df       = df_plot_sia_class,
+  xvar     = "SIA_classification",
+  col_fill = col_fill_sia_class,
+  col_edge = col_edge_sia_class,
+  order_by_median = FALSE
+)
+
+
+# 7) Apply consistent y-limits to all plots
+# ─────────────────────────────────────────────────────────────────────────────
+
+my_breaks <- seq(-8, 8, by = 4)
+
+apply_limits <- function(p) {
+  p +
+    scale_y_continuous(
+      breaks = my_breaks,
+      expand = expansion(mult = c(0.10, 0.10))
+    ) +
+    coord_cartesian(ylim = c(-8, 8))
+}
+
+p_all$plot          <- apply_limits(p_all$plot)
+p_species$plot      <- apply_limits(p_species$plot)
+p_stress_class$plot <- apply_limits(p_stress_class$plot)
+
+# 8) Save plots (PDF)
+# ─────────────────────────────────────────────────────────────────────────────
+
+ggsave(file.path(odir_expression, "02-Boxplot_all.pdf"),
+       p_all$plot, device = "pdf", width = 8, height = 8, units = "in", dpi = 300)
+
+ggsave(file.path(odir_expression, "03-Boxplot_species.pdf"),
+       p_species$plot, device = "pdf", width = 20, height = 6, units = "in", dpi = 300)
+
+ggsave(file.path(odir_expression, "04-Boxplot_sia_classification.pdf"),
+       p_stress_class$plot, device = "pdf", width = 18, height = 7, units = "in", dpi = 300)
+```
+
+## 3.2. Boxplots pairs
+
+```{r}
+
+# 1.1) Abiotic vs Biotic comparison (assumption checks + test + effect size)
+# ─────────────────────────────────────────────────────────────────────────────
+
+df_test_ab <- df_plot %>%
+  filter(SIA_category %in% c("Abiotic", "Biotic")) %>%
+  dplyr::select(SIA_category, log2_ratio) %>%
+  na.omit() %>%
+  mutate(SIA_category = factor(SIA_category, levels = c("Abiotic", "Biotic")))
+
+# Abiotic vs Biotic comparison (assumption checks + test + effect size)
+res_ab <- compare_two_groups(
+  data     = df_test_ab,
+  response = "log2_ratio",
+  group    = "SIA_category"
+)
+
+
+# 1.2) Abiotic vs Biotic (with significance annotation)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define group colors
+col_fill_ab <- c("Abiotic" = lighten(sia_base, 0.60), "Biotic" = sia_base)
+col_edge_ab <- c(darken(col_fill_ab["Abiotic"], 0.4), darken(col_fill_ab["Biotic"], 0.4))
+
+# Build base violin + boxplot
+p_ab <- make_box_violin_manual_colors(
+  df       = df_plot %>% filter(SIA_category %in% c("Abiotic", "Biotic")),
+  xvar     = "SIA_category",
+  col_fill = col_fill_ab,
+  col_edge = col_edge_ab,
+  order_by_median = FALSE
+)
+
+# Derive test method and arguments from assumption checks (res_ab)
+stat_method <- ifelse(res_ab$method == "t-test", "t.test", "wilcox.test")
+stat_args   <- if (res_ab$method == "t-test") {
+  list(var.equal = res_ab$levene[["Pr(>F)"]][1] > 0.05)
+} else {
+  list()
+}
+
+# Add significance bracket derived from res_ab
+p_ab_sig <- p_ab$plot +
+  stat_compare_means(
+    comparisons = list(c("Abiotic", "Biotic")),
+    method      = stat_method,
+    method.args = stat_args,
+    label       = "p.signif",
+    tip.length  = 0.02
+  )
+
+p_ab_sig <- apply_limits(p_ab_sig)
+
+
+# 3.1) Monocot vs Dicot comparison (assumption checks + test + effect size)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Prepare data
+df_test_md <- df_plot %>%
+  dplyr::select(Species_classification, log2_ratio) %>%
+  na.omit() %>%
+  mutate(Species_classification = factor(
+    Species_classification,
+    levels = c("Monocotyledon", "Dicotyledon")
+  ))
+
+# Assumption checks + test + effect size
+res_md <- compare_two_groups(
+  data     = df_test_md,
+  response = "log2_ratio",
+  group    = "Species_classification"
+)
+
+
+# 3.2) Monocot vs Dicot (with significance annotation)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define group colors
+col_fill_md <- c("Dicotyledon" = lighten(spc_base, 0.60), "Monocotyledon" = spc_base)
+col_edge_md <- c(darken(col_fill_md["Dicotyledon"], 0.4), darken(col_fill_md["Monocotyledon"], 0.4))
+
+# Build base violin + boxplot
+p_md <- make_box_violin_manual_colors(
+  df       = df_plot,
+  xvar     = "Species_classification",
+  col_fill = col_fill_md,
+  col_edge = col_edge_md,
+  order_by_median = TRUE
+)
+
+# Derive test method and arguments from assumption checks (res_md)
+stat_method <- ifelse(res_md$method == "t-test", "t.test", "wilcox.test")
+stat_args   <- if (res_md$method == "t-test") {
+  list(var.equal = res_md$levene[["Pr(>F)"]][1] > 0.05)
+} else {
+  list()
+}
+
+# Add significance bracket derived from res_md
+p_md_sig <- p_md$plot +
+  stat_compare_means(
+    comparisons = list(c("Dicotyledon", "Monocotyledon")),
+    method      = stat_method,
+    method.args = stat_args,
+    label       = "p.signif",
+    tip.length  = 0.02
+  )
+
+p_md_sig <- apply_limits(p_md_sig)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 12) Boxplot: Monocot vs Dicot (with significance annotation)
+# ─────────────────────────────────────────────────────────────────────────────
+
+ggsave(
+  file.path(odir_expression, "04-Boxplot_biotic_abiotic.pdf"),
+  p_ab_sig, device = "pdf", width = 8, height = 8, units = "in", dpi = 300
+)
+
+ggsave(
+  file.path(odir_expression, "03-Boxplot_monocot_dicot.pdf"),
+  p_md_sig, device = "pdf", width = 8, height = 8, units = "in", dpi = 300
+)
+```
+
+## 3.3. Heatmap
+
+```{r}
+
+# 1) Heatmap of simplified log2FC matrix (family-level; -1/0/+1)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the output directory if it does not exist
+if (!dir.exists(odir_expression)) { dir.create(odir_expression, recursive = TRUE) }
+
+# Select metadata columns to annotate the heatmap (shown as column annotations)
+annot_cols <- c("SIA_category")
+
+# Plot a heatmap of the discretized log2FC calls (-1 down, 0 none/NA, +1 up),
+# splitting events by species and adding stress-category annotations
+heatmap <- miRNAs_heatmap(
+  table                 = simp_log2fc_matrix,
+  metadata              = info_table_summary,
+  col_split             = "Species",
+  path_out              = file.path(odir_expression, "01-Heatmap_log2fc_simp.pdf"),
+  additional_annotation = annot_cols,
+  annotation_names      = annot_cols,
+  col_split_order       = species_levels
+)
+
+```
+
+
+
+```{r}
+
+# Create the dataframe for manuscript
+df_selected <- df_plot %>%
+  dplyr::transmute(
+    BioProject = Project,
+    `Stress event` = Comparsion_id,  # usa Comparison_id si está corregido
+    Species = Species,
+    `Angiosperm lineage` = Species_classification,
+    SIA = dplyr::recode(
+      SIA_classification,
+      "Light−Radiation"                  = "High light",
+      "High Temperature"                 = "Heat",
+      "Temperature&Light-Radiation"      = "Cold and short day",
+      "Temperature&Salt"                 = "Cold and salinity",
+      "Temperature&Salt&Light-Radiation" = "Cold, short day and salinity",
+      "Temperature&Water availability"   = "Cold and drought",
+      "pH"                               = "pH",
+      "Low Temperature"                  = "Cold",
+      "Soil Compound deficiency"         = "SC deficiency",
+      "Soil Compound excess"             = "SC excess",
+      "Water deficiency"                 = "Drought",
+      "Salt"                             = "Salinity",
+      "Fungus&Temperature"               = "Fungus and heat",
+      "Water availability&Fungus"        = "Fungus and drought",
+      "Oomycete"                         = "Oomycete",
+      "Insect"                           = "Insect",
+      "Nematode"                         = "Nematode",
+      "Fungus"                           = "Fungus",
+      "Virus"                            = "Virus",
+      "Phytoplasma"                      = "Phytoplasma",
+      .default = SIA_classification
+    ),
+    `SIA type` = SIA_category,
+    `Up-regulated miRNAs (n)` = up,
+    `Down-regulated miRNAs (n)` = down,
+    `Up/down ratio` = ratio_up_down,
+    `LFCTR` = log2_ratio
+  )
+
+# Save the dataframe
+write_xlsx(df_selected, path = paste0(paper_out_dir, "/00-TableS0_expression_plot.xlsx"))
+```
+

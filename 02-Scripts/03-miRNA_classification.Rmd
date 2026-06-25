@@ -1,0 +1,859 @@
+---
+title: "Global_analysis"
+author: "Antonio"
+date: "2025-07-02"
+output: html_document
+---
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load core libraries (suppressing startup messages)
+suppressMessages({
+  library(here)
+  library(dplyr)
+  library(ggplot2)
+  library(tidyr)
+  library(stringr)
+  library(colorspace)
+  library(tibble)
+  library(ggthemes)
+  library(writexl)
+})
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+source("R/00-Config.R")
+source(here("R", "03-Functions_MC.R"))
+
+```
+
+# 2. Data Loading
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Create required dataframes using input paths
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Minimum number of DE miRNA families
+MIN_FAMILIES = 10
+
+# Create a filtered binary matrix (miRNAs x Stress events)
+binary_matrix <- generate_binary_matrix(
+  pre_abs_table_path = pre_abs_table_path, 
+  min_families = MIN_FAMILIES
+)
+
+# Species info dataframe
+sp_names <- read.csv(species_name_path, sep = ";", header = TRUE, check.names = FALSE)
+colnames(sp_names) <- c('Species_id', 'Species', 'Species_category', 'Species_classification', 'Species_family')
+  
+# Load the checkpoint object (info_table_summary)
+info_table_summary <- readRDS(paste0(checkpoint_data_overview_dir, "/info_table_summary.rds"))
+
+```
+
+
+# 3. miRNA generality classification
+
+```{r mirna_classification, message=FALSE, echo=FALSE}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Run miRNA family classification 
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the output directory if it does not exist
+if (!dir.exists(odir_group_class)) { dir.create(odir_group_class, recursive = TRUE) }
+
+# Define the color palette for the three generality classes
+# (General, Intermediate, Specific)
+colors_v <- c("#af82e0", "#e082b5", "#56b5bc")
+
+# Classify miRNA families based on how broadly they respond across species and stresses.
+# The input is the binary presence/absence matrix (rows = families; cols = stress events).
+# When clustering = TRUE, class labels are derived from hierarchical clustering of
+# the (species proportion, stress proportion) indices.
+miRNA_class_list <- miRNAs_classification(
+  pre_abs_table   = binary_matrix,
+  save_table_dir  = odir_group_class,
+  save_plot_dir   = odir_group_class,
+  col             = colors_v,
+  clustering      = TRUE
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Display the results
+# ─────────────────────────────────────────────────────────────────────────────
+miRNA_class_list$table
+print(miRNA_class_list$plot)
+
+```
+
+# 2. Functional profiling of miRNA clusters using GO enrichment of predicted targets
+
+```{r biological_differencies}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Run cross-species GO BP enrichment
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the output directory if it does not exist
+if (!dir.exists(odir_group_func)) { dir.create(odir_group_func, recursive = TRUE) }
+
+# Perform GO enrichment of predicted miRNA targets per species and miRNA cluster.
+# Results are globally harmonized by GO semantic similarity (Wang) and optionally
+# collapsed to reduce redundancy within each Species × Cluster.
+miRNA_targets_go_enrichment_results <- miRNA_targets_go_enrichment(
+  input_directory_path       = psrnatarget_dir_path,
+  go_terms_dir               = go_dir_path,
+  cDNA_dir_for_universe      = cdna_dir_path,
+  miRNA_generality_df        = miRNA_class_list$table,
+  output_directory           = odir_group_func,
+  output_prefix              = "",
+  wang_cutoff                = 0.5,
+  p_adj_cutoff               = 0.05,
+  collapse_within_cluster    = TRUE,
+  use_all_cdna_as_universe   = FALSE,
+  colors_v                   = colors_v
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Extract output tables
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Raw enrichment results per species (before global relabeling/collapsing)
+per_species_raw <- miRNA_targets_go_enrichment_results$Tables$per_species_raw
+
+# Results with GO terms relabeled to global semantic representatives
+relabeled <- miRNA_targets_go_enrichment_results$Tables$relabeled
+
+# Redundant terms collapsed within each Species × Cluster (representative kept)
+collapsed_within_cluster <- miRNA_targets_go_enrichment_results$Tables$collapsed_within_cluster
+
+# Mapping from original GO IDs to representative GO IDs
+term2rep <- miRNA_targets_go_enrichment_results$Tables$term2rep
+
+# GOSemSim semantic data object used for BP/Wang similarity
+semBP <- miRNA_targets_go_enrichment_results$Tables$semBP
+
+# Combined annotation database used to build semantic similarity
+anno_all_combined <- miRNA_targets_go_enrichment_results$Tables$anno_all_combined
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Display output plots
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Radar plot: prevalence of representative GO terms across clusters (summary)
+radar <- miRNA_targets_go_enrichment_results$Plots$radar
+
+# Bubble plot: term-by-(species×cluster) matrix with effect size and significance
+bubble <- miRNA_targets_go_enrichment_results$Plots$bubble
+
+# Print plots to the current device
+radar
+bubble
+```
+
+
+# 3. miRNA accumulation and its relationship to generality
+
+```{r mirnas_accumulation}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Run the abundance vs generality summary analysis
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Cluster color palette (must match the cluster labels used in df_groups)
+# Note: these are fill colors; borders are generated inside the function
+colors_v_accumulation <- c("#56b5bc", "#e082b5", "#af82e0")
+
+# Create output directory if it doesn't exist
+if (!dir.exists(odir_group_acc)) { dir.create(odir_group_acc, recursive = TRUE) }
+
+# Summarize miRNA-family abundance across libraries/species, join to cluster labels,
+# and test whether abundance differs across generality clusters
+generality_vs_abundance_res <- summarize_generality_vs_abundance(
+  base_dir       = anno_gff3_dir,
+  df_groups      = miRNA_class_list$table,   # expected cols: miRNAs, Cluster, Index_sp, Index_st
+  output_dir     = odir_group_acc,
+  output_prefix  = "02-",
+  use_relative   = FALSE,                    # set TRUE for within-library normalization
+  cluster_colors = colors_v_accumulation
+)
+
+# 1.1) Extract output tables
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Mean abundance per miRNA family across species (global)
+fam_mean_global <- generality_vs_abundance_res$Tables$fam_mean_global
+
+# Same table restricted to "active" families (non-zero generality index) + cluster labels
+fam_mean_global_active <- generality_vs_abundance_res$Tables$fam_mean_global_active
+
+# Generality-abundance df
+df_generality_abundance <- generality_vs_abundance_res$Tables$fam_mean_global_active
+
+# 1.2) Extract statistical tests results
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global Kruskal–Wallis test across clusters
+kruskal_test <- generality_vs_abundance_res$Tests$kruskal
+
+# Pairwise Wilcoxon tests with multiple-testing correction
+wilcox_pairwise <- generality_vs_abundance_res$Tests$wilcox
+
+
+# 1.3) Extract plots
+# ─────────────────────────────────────────────────────────────────────────────
+
+# The function returns the final ggplot object and also saves it to PDF
+p_accumulation <- generality_vs_abundance_res$Plots$boxplot_groups
+p_accumulation
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Test association between generality and abundance
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Perform the test
+generality_abundance_correlation_res <- test_generality_abundance_correlation(
+  df_generality_abundance = df_generality_abundance,
+  output_dir              = odir_group_acc,
+  output_prefix           = "02-",
+  cluster_colors          = colors_v_accumulation,
+  print_report            = FALSE
+)
+
+p_G_vs_RPM <- generality_abundance_correlation_res$Plots$G_vs_RPM
+p_G_vs_RPM
+```
+
+
+# 4. UpSet plots of miRNA responsiveness across Species-SIA pairs
+
+
+```{r upset_plots}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Species-SIA UpsetPlot: global overview of stress-responsive miRNA patterns
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1.1) Prepare Species and SIA order vectors
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Rebuild metadata including the combined Species_SIA key (used by the UpSet function)
+info2 <- info_table_summary %>%
+  dplyr::mutate(Species_SIA = paste(Species, SIA, sep = "_"))
+
+# Fixed phylogenetic ordering for species (used to control the final row order)
+sp_phylo_order <- c(
+  "Elaeis guineensis", "Eragrostis tef", "Miscanthus sinensis", "Saccharum hybrid cultivar",
+  "Saccharum spontaneum", "Panicum virgatum", "Zea mays", "Triticum turgidum", "Triticum aestivum",
+  "Oryza sativa", "Musa acuminata", "Hordeum vulgare", "Citrus trifoliata", "Citrus junus", "Vitis riparia",
+  "Vitis vinifera", "Ipomoea batatas", "Nicotiana benthamiana", "Solanum tuberosum",
+  "Solanum lycopersicum", "Capsicum annuum", "Daucus carota", "Ammopiptanthus nanus", "Medicago truncatula",
+  "Glycine max", "Brassica oleracea", "Brassica rapa", "Brassica napus", "Arabidopsis thaliana", "Populus alba",
+  "Cucumis sativus", "Cucumis melo", "Gossypium hirsutum", "Camellia sinensis", "Actinidia chinensis",
+  "Morus alba"
+)
+
+# Preferred ordering for SIA (stress/agent names)
+sia_names_order <- c(
+  "Hop Stunt Viroid", "Capsicum chlorosis virus (CaCV)", "Rice stripe virus (RSV)",
+  "Tomato spotted wilt orthotospovirus (TSWV)", "Potato virus Y Strain N-Wilga (N-wilga)",
+  "Potato virus Y Strain NTN (PVYNTN)", "Hippeastrum chlorotic ringspot orthotospovirus ",
+  "Turnip mosaic virus (TuMV)", "Turnip Vein Clearing Virus", "Turnip Crinkle Virus",
+  "Bean Common Mosaic Virus (BCMV)", "Tomato mosaic virus (ToMV)", "Sorghum mosaic virus (SrMV)",
+  "SPCSV and SPFMV", "TSWV and HRCV",
+  "Agrobacterium", "Candidatus Phytoplasma solani", "Flavescence doree",
+  "Hyaloperonospora parasitica", "Phytophthora capsici",
+  "Botrytis cinerea", "Colletotrichum gloeosporioides", "Verticillium wilt",
+  "Puccinia striiformis", "Pyrenophora graminea", "Zymoseptoria tritici",
+  "Globodera rostochiensis", "Meloidogyne javanica", "Meloidogyne graminicola", "Soybean cyst nematode",
+  "Brown planthopper (BPH)",
+  "Rhizoglomus irregulare and Heat", "Drought and heat",
+  "Short day", "High light", "UV", "Cold", "Heat",
+  "Drought", "Foolding",
+  "Salinity", "Alkali",
+  "Nitrogen deficiency", "Inorganic phosphate deficiency", "Fe deficiency", "Potassium deficiency",
+  "Calcium excess", "Cadmium excess", "Chromium excess"
+)
+
+# Define SIA factor levels: preferred list first, then append any unseen SIAs alphabetically
+sia_levels <- c(
+  sia_names_order,
+  setdiff(sort(unique(info2$SIA)), sia_names_order)
+)
+
+# Build the final reversed row order:
+# - Sort by Species (phylogenetic order) and then SIA (preferred order)
+# - Push missing values to the end
+# - Reverse the vector so the display order matches the intended orientation
+vec_ordered_rev <- info2 %>%
+  dplyr::mutate(
+    Species = factor(Species, levels = sp_phylo_order),
+    SIA     = factor(SIA,     levels = sia_levels)
+  ) %>%
+  dplyr::arrange(
+    is.na(Species), Species,
+    is.na(SIA),     SIA
+  ) %>%
+  dplyr::transmute(Species_SIA = paste(Species, SIA, sep = "_")) %>%
+  dplyr::pull() %>%
+  rev()
+
+
+# 1.2) Alternative ordering: group SIAs by Biotic/Abiotic category, then alphabetically
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# Define the desired top-level order of stress categories
+group_order <- c("Biotic", "Abiotic", "Abiotic&Biotic", "Unknown")
+
+# Build SIA levels based on category (Biotic/Abiotic/...) and then alphabetical order
+sia_levels <- info2 %>%
+  distinct(SIA, SIA_category) %>%
+  mutate(
+    SIA_category = ifelse(is.na(SIA_category), "Unknown", SIA_category),
+    SIA_category = factor(SIA_category, levels = group_order),
+    SIA_alpha    = tolower(SIA)
+  ) %>%
+  arrange(SIA_category, SIA_alpha) %>%
+  pull(SIA)
+
+# Recompute the final ordering vector using the category-based SIA levels
+vec_ordered_rev <- info2 %>%
+  mutate(
+    Species = factor(Species, levels = sp_phylo_order),
+    SIA     = factor(SIA, levels = sia_levels)
+  ) %>%
+  arrange(
+    is.na(Species), Species,
+    is.na(SIA),     SIA
+  ) %>%
+  transmute(Species_SIA = paste(Species, as.character(SIA), sep = "_")) %>%
+  pull()
+
+
+# 1.3) UpSet plot call + export of intersection pattern table
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Reuse the cluster palette (passed to miRNAs_upset for consistent coloring)
+colors_v_upset <- colors_v
+
+# UpSet plot restricted to the intended subset (behavior controlled inside miRNAs_upset)
+upset_stress_event_pattern_df <- miRNAs_upset(
+  mat                     = binary_matrix,
+  col_split               = c("Species_SIA"),
+  metadata                = info2,
+  miRNA_class_list_table  = miRNA_class_list$table,
+  row_groups              = "Species_family",
+  path_out_upset          = paste0(odir_group_upset, "/03-Upset_stress_event.pdf"),
+  row_order               = vec_ordered_rev,
+  w = 50, h = 30,
+  gradient = FALSE,
+  color_group = TRUE,
+  auxiliary = TRUE,
+  color_cluster = colors_v_upset
+)
+
+# Save the UpSet intersections/patterns data frame (useful for downstream summaries)
+write.table(
+  upset_stress_event_pattern_df,
+  file = paste0(odir_group_upset, "/03-Upset_stress_event_pattern_df.tsv"),
+  sep = "\t",
+  quote = FALSE,
+  row.names = FALSE
+)
+```
+
+
+# 5. Lineage-specificity assessment of stress-responsive miRNAs
+
+```{r miRNAs_specificity}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Build specificity tables (reactivity vs database presence)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Evaluate whether reactive miRNAs are truly lineage-specific (species/family)
+# by checking their presence across study species in external databases.
+miRNA_specificity_res <- build_miRNA_specificity_tables(
+  binary_matrix      = binary_matrix,
+  info_table_summary = info_table_summary,
+  sp_names_df        = sp_names,
+  mirbase_fa         = mirbase_fasta_file,
+  pmiren_fa          = pmiren_fasta_file,
+  srnaanno_fa        = srnaanno_fasta_file
+)
+
+# Per-species × miRNA table with lineage-specific flags and DB presence summaries
+specificity_df <- miRNA_specificity_res$Tables$specificity_df
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Merge with miRNA generality classes (General / Intermediate / Specialist)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Keep only the miRNA label and the inferred classification
+class_df <- miRNA_class_list$table %>%
+  select(miRNA_merged = miRNAs, Classification)
+
+# Build lookup table for merged miRNA names
+mirna_name_lookup <- class_df %>%
+  select(miRNA_merged) %>%
+  mutate(miRNA_single = str_split(miRNA_merged, "/")) %>%
+  unnest(miRNA_single) %>%
+  mutate(miRNA_single = str_trim(miRNA_single))
+
+# Harmonise miRNA names, collapse merged families, and attach classification
+specificity_joined <- specificity_df %>%
+  left_join(
+    mirna_name_lookup,
+    by = c("miRNA" = "miRNA_single")
+  ) %>%
+  mutate(
+    miRNA = coalesce(miRNA_merged, miRNA)
+  ) %>%
+  select(-miRNA_merged) %>%
+  group_by(Species_reactive, miRNA) %>%
+  summarise(
+    Species_family_reactive = combine_semicolon_values(Species_family_reactive),
+
+    Is_only_reactive_in_species = any(Is_only_reactive_in_species, na.rm = TRUE),
+    Is_only_reactive_in_family  = any(Is_only_reactive_in_family, na.rm = TRUE),
+    Species_specific           = any(Species_specific, na.rm = TRUE),
+    Family_specific            = any(Family_specific, na.rm = TRUE),
+
+    miRBase_present_species  = combine_semicolon_values(miRBase_present_species),
+    PmiREN_present_species   = combine_semicolon_values(PmiREN_present_species),
+    sRNAanno_present_species = combine_semicolon_values(sRNAanno_present_species),
+    Combined_present_species = combine_semicolon_values(Combined_present_species),
+
+    miRBase_n_species = n_distinct(unlist(str_split(miRBase_present_species, ";\\s*"))),
+    PmiREN_n_species = n_distinct(unlist(str_split(PmiREN_present_species, ";\\s*"))),
+    sRNAanno_n_species = n_distinct(unlist(str_split(sRNAanno_present_species, ";\\s*"))),
+    Combined_n_species = n_distinct(unlist(str_split(Combined_present_species, ";\\s*"))),
+
+    miRBase_n_families = max(miRBase_n_families, na.rm = TRUE),
+    PmiREN_n_families = max(PmiREN_n_families, na.rm = TRUE),
+    sRNAanno_n_families = max(sRNAanno_n_families, na.rm = TRUE),
+    Combined_n_families = max(Combined_n_families, na.rm = TRUE),
+
+    .groups = "drop"
+  ) %>%
+  left_join(
+    class_df %>% rename(miRNA = miRNA_merged),
+    by = "miRNA"
+  ) %>%
+  filter(!is.na(Classification))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Create the plot
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define a consistent palette for the three miRNA classes
+col_group <- c(
+  "General"      = "#af82e0",
+  "Intermediate" = "#e082b5",
+  "Specific"     = "#56b5bc"
+)
+
+# Create distribution plot
+dist_plot_res <- plot_miRNA_family_distribution(
+  specificity_joined = specificity_joined,
+  odir_group_dist    = odir_group_dist,
+  col_group          = col_group
+)
+```
+
+
+# 6. Checkpoint. Save objects
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) TRUE family-specific miRNAs.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Keep miRNAs that are truly family-specific according to database presence (miR5595 and miR5995 separately)
+spec_tbl_true <- specificity_df %>%
+  dplyr::filter(Family_specific == TRUE)
+
+# Extract the unique miRNA identifiers for this subset
+miR_vector_true_specific <- unique(spec_tbl_true$miRNA)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Save objects
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Saving the list miRNA_class_list
+saveRDS(miRNA_class_list, file = file.path(checkpoint_classification_dir, "01-miRNA_class_list.rds"))
+
+# Saving the vector miR_vector_true_specific
+saveRDS(miR_vector_true_specific, file = file.path(checkpoint_classification_dir, "02-miR_vector_true_specific.rds"))
+
+```
+
+
+# 7. Data export for manuscript preparation
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Build Table 1: miRNA family classification and abundance summary
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Combine classification info and accumulation info into a single dataframe
+miRNAs_class_acc_df <- miRNA_class_list$table %>%
+  left_join(df_generality_abundance, by = c("miRNAs" = "miRNA_fam"))
+
+# Prepare the final dataframe
+miRNAs_class_acc_final_df <- miRNAs_class_acc_df %>%
+  # Select and reorder columns
+  select(Classification, miRNAs, DE_in_sp_number, Proportion_sp,
+         DE_in_st_number, Proportion_st,
+         Index_generality, mean_RPM_global, log_RPM) %>%
+  # Sort by Index_generality in descending order
+  arrange(desc(Index_generality)) %>%
+  # Add median of log10(Mean RPM) per generality group
+  group_by(Classification) %>%
+  mutate(median_log_RPM = median(log_RPM, na.rm = TRUE)) %>%
+  ungroup() %>%
+  # Rename columns to publication-ready names
+  rename(
+    "Generality group"       = Classification,
+    "miRNA family"           = miRNAs,
+    "Responsive species (n)" = DE_in_sp_number,
+    "Species coverage (%)"   = Proportion_sp,
+    "Responsive SIA (n)"     = DE_in_st_number,
+    "SIA coverage (%)"       = Proportion_st,
+    "Generality index"       = Index_generality,
+    "Mean abundance (RPM)"   = mean_RPM_global,
+    "log10(Mean RPM)"        = log_RPM,
+    "Median log10(Mean RPM)" = median_log_RPM
+  )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Build Tables 4 and 5
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Build abbreviation lookup tables
+species_abbrev <- tibble::tribble(
+  ~Species,                      ~Species_abbrev,
+  "Actinidia chinensis",         "Ach",
+  "Arabidopsis thaliana",        "Ath",
+  "Brassica napus",              "Bna",
+  "Brassica rapa",               "Bra",
+  "Camellia sinensis",           "Csi",
+  "Capsicum annuum",             "Can",
+  "Cucumis melo",                "Cme",
+  "Glycine max",                 "Gma",
+  "Medicago truncatula",         "Mtr",
+  "Musa acuminata",              "Mac",
+  "Nicotiana benthamiana",       "Nbe",
+  "Oryza sativa",                "Osa",
+  "Populus alba",                "Pal",
+  "Solanum lycopersicum",        "Sly",
+  "Solanum tuberosum",           "Stu",
+  "Triticum aestivum",           "Tae",
+  "Vitis vinifera",              "Vvi",
+  "Zea mays",                    "Zma"
+)
+
+sia_abbrev <- tibble::tribble(
+  ~SIA,                                                    ~SIA_abbrev,
+  "Salinity",                                              "S",
+  "Heat",                                                  "H",
+  "Drought",                                               "D",
+  "Cold",                                                  "C",
+  "Nitrogen deficiency",                                   "N def",
+  "Fe deficiency",                                         "Fe def",
+  "Inorganic phosphate deficiency",                        "Pi def",
+  "Alkali",                                                "pH1",
+  "High light",                                            "HL",
+  "Cadmium excess",                                        "Cd ex",
+  "Brown planthopper (BPH)",                               "BPH",
+  "Hyaloperonospora parasitica",                           "Hpa",
+  "Soybean cyst nematode",                                 "Hgl",
+  "Meloidogyne javanica",                                  "Mja",
+  "Globodera rostochiensis",                               "Gro",
+  "Turnip mosaic virus (TuMV)",                            "TuMV",
+  "Turnip Vein Clearing Virus",                            "TVCV",
+  "Turnip Crinkle Virus",                                  "TCV",
+  "Cucumber Mosaic Virus",                                 "CMV",
+  "Phytophthora capsici",                                  "Pca",
+  "Phytophthora infestans(88069)",                         "Pin (88069)",
+  "Phytophthora infestans(11388)",                         "Pin (11388)",
+  "Botrytis cinerea",                                      "Bci",
+  "Zymoseptoria tritici",                                  "Ztr",
+  "Tomato yellow leaf curl virus (TYLCV)",                 "TYLCV",
+  "Tomato mosaic virus (ToMV)",                            "ToMV",
+  "Tomato spotted wilt orthotospovirus (TSWV)",            "TSWV",
+  "Hippeastrum chlorotic ringspot orthotospovirus ",        "HRCV",
+  "Capsicum chlorosis virus (CaCV)",                       "CaCV",
+  "Bean Common Mosaic Virus (BCMV)",                       "BCMV",
+  "Pestaiotiopsis trachicarpicola",                        "Ptr",
+  "Lasiodiplodia theobromae",                              "Lth",
+  "Colletotrichum gloeosporioides",                        "Cgl",
+  "Candidatus Phytoplasma solani",                         "Pso",
+  "Potato virus Y Strain NTN (PVYNTN)",                    "PVY-NTN",
+  "Potato virus Y Strain N-Wilga (N-wilga)",               "PVY-NWI",
+  "TSWV and HRCV",                                         "TSWV/HRCV",
+  "Funneliformis mosseae and Heat",                        "H/Fmo",
+  "Rhizoglomus irregulare and Heat",                       "H/Rir",
+  "Cold and short day",                                    "C/SD",
+  "Cold and salt",                                         "C/S",
+  "Cold and drought",                                      "C/D",
+  "Drought and monosporascus",                             "D/Mca",
+  "Drought and heat",                                      "D/H",
+  "Cold, salt, and short day",                             "C/S/SD"
+)
+
+# Helper function
+split_miRNAs <- function(x) {
+  str_split(x, "\\s*[,;]\\s*")
+}
+
+# Table S4. Expanded species-SIA table
+upset_table_long <- upset_stress_event_pattern_df %>%
+  separate_rows(conditions, sep = "; ") %>%
+  separate(conditions, into = c("Species", "SIA"), sep = "_", extra = "merge") %>%
+  mutate(
+    Species = str_trim(Species),
+    SIA = str_trim(SIA)
+  ) %>%
+  left_join(species_abbrev, by = "Species") %>%
+  left_join(sia_abbrev, by = "SIA") %>%
+  select(
+    Species, Species_abbrev,
+    SIA, SIA_abbrev,
+    n_conditions, n_miRNAs, miRNAs
+  ) %>%
+  arrange(desc(n_conditions), Species, SIA)
+
+# Table S5. One miRNA per row, with shared-condition Group ID
+mirna_group_table <- upset_stress_event_pattern_df %>%
+  mutate(condition_key = conditions) %>%
+  separate_rows(conditions, sep = "; ") %>%
+  separate(conditions, into = c("Species", "SIA"), sep = "_", extra = "merge") %>%
+  mutate(
+    Species = str_trim(Species),
+    SIA = str_trim(SIA)
+  ) %>%
+  left_join(species_abbrev, by = "Species") %>%
+  left_join(sia_abbrev, by = "SIA") %>%
+  mutate(
+    condition_full = paste(Species, SIA, sep = "-"),
+    condition_abbrev = paste(Species_abbrev, SIA_abbrev, sep = "-")
+  ) %>%
+  group_by(condition_key, n_conditions, n_miRNAs, miRNAs) %>%
+  summarise(
+    conditions_full = paste(condition_full, collapse = "; "),
+    conditions_abbrev = paste(condition_abbrev, collapse = "; "),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(n_conditions), desc(n_miRNAs)) %>%
+  mutate(Group = row_number()) %>%
+  mutate(miRNA = split_miRNAs(miRNAs)) %>%
+  unnest(miRNA) %>%
+  mutate(miRNA = str_trim(miRNA)) %>%
+  filter(miRNA != "") %>%
+  select(
+    miRNA,
+    Group,
+    n_conditions,
+    conditions_full,
+    conditions_abbrev
+  ) %>%
+  arrange(Group, miRNA)
+
+# Table: Species and SIA abbreviation lookup. Upset Abbreviations
+species_sia_lookup_table <- bind_rows(
+  upset_table_long %>%
+    distinct(
+      Full_name = Species,
+      Abbreviation = Species_abbrev
+    ) %>%
+    mutate(Term_type = "Species"),
+
+  upset_table_long %>%
+    distinct(
+      Full_name = SIA,
+      Abbreviation = SIA_abbrev
+    ) %>%
+    mutate(Term_type = "SIA")
+) %>%
+  select(Term_type, Full_name, Abbreviation) %>%
+  arrange(
+    factor(Term_type, levels = c("Species", "SIA")),
+    Full_name
+  )  %>%
+  rename(
+    `Entry type` = Term_type,
+    `Full name` = Full_name,
+    `Abbreviation` = Abbreviation
+  )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Combine the class acc, upset, and fs info into a single table
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Prepare auxiliary tables with paper-ready column names
+upset_group_paper_df <- mirna_group_table %>%
+  rename(
+    `miRNA family` = miRNA,
+    `Reactivity pattern group` = Group,
+    `Reactive species-SIA conditions (n)` = n_conditions,
+    `Reactive species-SIA conditions` = conditions_full,
+    `Reactive species-SIA conditions abbreviations` = conditions_abbrev
+  )
+
+
+# Summarize each miRNA by:
+# - how many plant families show reactivity in the dataset, and
+# - how many plant families annotate it across the combined databases
+miRNA_summary_df <- specificity_joined %>%
+  distinct(miRNA, Species_family_reactive, .keep_all = TRUE) %>%
+  group_by(miRNA) %>%
+  summarise(
+    Classification      = dplyr::first(Classification),
+    Reactive_n_families = n_distinct(Species_family_reactive),
+    DB_n_families       = dplyr::first(Combined_n_families),
+    .groups = "drop"
+  )
+
+family_specificity_paper_df <- miRNA_summary_df %>%
+  select(
+    miRNA,
+    Reactive_n_families,
+    DB_n_families
+  ) %>%
+  rename(
+    `miRNA family` = miRNA,
+    `Responsive plant families (n)` = Reactive_n_families,
+    `Database-annotated plant families (n)` = DB_n_families
+  )
+
+# Join auxiliary information to the main paper table
+miRNAs_class_acc_final_joined_df <- miRNAs_class_acc_final_df %>%
+  left_join(
+    upset_group_paper_df,
+    by = "miRNA family"
+  ) %>%
+  left_join(
+    family_specificity_paper_df,
+    by = "miRNA family"
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Prepare GO enrichment dataframe
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Correspondencia entre cada GO ID original y su descripción
+go_description_lookup <- miRNA_targets_go_enrichment_results$Tables$relabeled %>%
+  dplyr::select(ID, Description) %>%
+  dplyr::distinct() %>%
+  dplyr::rename(
+    ID_rep = ID,
+    Description_rep = Description
+  )
+
+# Añadir la descripción del GO representativo
+go_enrichment_final <- miRNA_targets_go_enrichment_results$Tables$relabeled %>%
+  dplyr::left_join(
+    go_description_lookup,
+    by = "ID_rep"
+  ) %>%
+  dplyr::transmute(
+    Species = SpeciesKey,
+    `miRNA group` = dplyr::recode(
+      Cluster,
+      "General" = "Generalist",
+      "Specific" = "Specialist"
+    ),
+    `GO ID` = ID,
+    `GO term` = Description,
+    `Gene ratio` = GeneRatio,
+    `Background ratio` = BgRatio,
+    `Gene count` = Count,
+    `P value` = pvalue,
+    `Adjusted P value` = p.adjust,
+    `Q value` = qvalue,
+    `Representative GO ID` = ID_rep,
+    `Representative GO term` = Description_rep
+  )
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Save tables to Excel
+# ─────────────────────────────────────────────────────────────────────────────
+
+write_xlsx(miRNAs_class_acc_final_joined_df, path = paste0(paper_out_dir, "/01-TableS1_class_acc_upset_spec.xlsx"))
+write_xlsx(go_enrichment_final, path = paste0(paper_out_dir, "/02-TableS2_GO_BP_enrichment.xlsx"))
+write_xlsx(species_sia_lookup_table, path = paste0(paper_out_dir, "/03-Table_S4_UpSet_Abbreviations.xlsx"))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Figure legends
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Table S1. Classification, mean abundance, reactivity patterns, and taxonomic 
+# breadth of miRNA families across species and stress-inducing agents (SIAs). 
+# Each row corresponds to one miRNA family classified into a generality group 
+# (General, Intermediate, or Specific) based on its stress-response breadth. 
+# Responsive species (n) and Responsive SIA (n) indicate the number of species 
+# and SIAs in which the family was differentially expressed, respectively, while 
+# Species coverage (%) and SIA coverage (%) express these counts as proportions 
+# of the total number of species and SIAs analyzed. The generality index is the 
+# geometric mean of the species and SIA coverage indices. Mean abundance (RPM) 
+# and log10(Mean RPM) represent the global mean abundance of each miRNA family 
+# across all species and libraries, and Median log10(Mean RPM) is the median 
+# abundance within each generality group. Reactivity pattern group identifies 
+# miRNA families sharing the same combination of responsive species–SIA 
+# conditions. Reactive species–SIA conditions (n) indicates the number of 
+# distinct species–SIA combinations associated with each miRNA family, while 
+# Reactive species–SIA conditions and their abbreviations list these combinations 
+# using full and abbreviated species–SIA labels, respectively. Responsive plant 
+# families (n) indicates the number of distinct plant families in which each 
+# miRNA family was responsive, whereas Database-annotated plant families (n) 
+# indicates the total number of plant families in which the miRNA family is 
+# annotated across reference databases.
+
+# Table S2. GO Biological Process enrichment results per species and miRNA
+# generality group. For each species, predicted miRNA targets were split by
+# generality group (General, Intermediate, Specific) and subjected to
+# over-representation analysis using clusterProfiler. The table includes the
+# enriched GO term ID and description, gene ratio, background ratio, gene count,
+# nominal p-value, BH-adjusted p-value, q-value, and species name. Only terms
+# with adjusted p-value < 0.05 are included.
+
+# Table S3. Representative GO Biological Process terms per species and miRNA
+# generality group after semantic redundancy reduction. This table was used
+# directly to generate the radar plot. Each row corresponds to a non-redundant
+# enriched BP term retained for a given species and generality group (General,
+# Intermediate, Specific), identified by its GO ID and description. Redundancy
+# was removed using pairwise semantic similarity (Wang method, GOSemSim;
+# cutoff = 0.5), retaining the most frequent term across species as
+# representative.
+
+# Table S4. Species and stress-inducing agent (SIA) abbreviations used in this 
+# study. Entries are grouped by type (Species or SIA). For each entry, the full 
+# name and its corresponding abbreviation are provided. Species entries are 
+# listed first, followed by SIAs, and within each category entries are ordered 
+# alphabetically by full name. Abbreviations are used consistently across tables 
+# and figures for clarity and cross-reference.
+
+```

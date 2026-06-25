@@ -1,0 +1,600 @@
+---
+title: "Global_analysis"
+author: "Antonio"
+date: "2025-07-02"
+output: html_document
+---
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load core libraries (suppressing startup messages)
+suppressMessages({
+  library(here)
+  library(tidyverse)
+  library(patchwork)
+  library(colorspace)
+  library(ggthemes)
+})
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+source("R/00-Config.R")
+source(here("R", "01-Functions_DO.R"))
+
+```
+
+# 2. Data Loading
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Create required dataframes using input paths
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create a dataframe for Stress metadata
+st_names <- read.csv(stresses_name_path, sep = ",", header = FALSE, check.names = FALSE)
+colnames(st_names) <- c('SIA_id', 'SIA', 'SIA_category', 'SIA_classification', 'SIA_global_classification')
+
+# Create a metadata dataframe for those Stress events with at least 10 DE miRNA families
+info_table_summary <- create_info_table_summary(
+  pre_abs_table_path = pre_abs_table_path,
+  ids_path           = ids_path,
+  species_name_path  = species_name_path,
+  stresses_name_path = stresses_name_path,
+  min_families       = 10,
+  output_dir         = NULL
+)
+  
+# Combine all project-level metadata TSV files into a single table (meta_all)
+meta_all <- combine_metadata_tables(
+  meta_dir       = projects_metadata_dir_path,
+  meta_recursive = FALSE,
+  output_dir     = NULL
+)
+
+# Load the miRdeX-nf summary dataframe
+pipeline_summary_table <- read.csv(pipeline_summary_path, sep = "\t", header = TRUE, check.names = FALSE)
+
+```
+
+
+## 3. Data Retention across Pipeline Stages
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Get pipeline summary information
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Get dataframes with pipeline summary information
+pipeline_summary_res <- summarize_dea_annotation(
+  dea_base_dir            = dea_anno_dir_path,
+  pipeline_summary_table  = pipeline_summary_table,
+  projects_metadata_df    = meta_all,
+  st_names                = st_names,
+  updates_df              = NULL,
+  min_annot_families      = 10,
+  recursive               = TRUE,
+  output_dir              = NULL
+)
+
+# Save output dataframes into variables
+df_final_dea_and_anno_sum <- pipeline_summary_res$df_final_dea_and_anno_sum
+summary_counts            <- pipeline_summary_res$summary_counts
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Quantifying data retention across stages
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create long dataframe
+summary_long <- summary_counts %>%
+  pivot_longer(cols = -stage, names_to = "metric", values_to = "count") %>%
+  mutate(
+    metric = recode(metric,
+      distinct_species            = "Species",
+      distinct_SIA_classification = "SIA",
+      distinct_SRA_BioProjects    = "BioProjects",
+      distinct_Group_id           = "Stress events"
+    ),
+    stage = recode(stage, 
+      "After DE"              = "After DEA", 
+      "After DE + Annotation" = "After DEA + Annotation"
+    ),
+    stage = factor(stage, levels = c("Initial", "After DEA", "After DEA + Annotation")),
+    metric = factor(metric, levels = c("Species", "SIA", "BioProjects", "Stress events"))
+  ) %>%
+  group_by(metric) %>%
+  mutate(
+    initial_n = count[stage == "Initial"][1],
+    prop_vs_initial = ifelse(initial_n > 0, count / initial_n, NA_real_)
+  ) %>%
+  ungroup()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) DE Response Magnitude Summary (sRNAs)
+# ─────────────────────────────────────────────────────────────────────────────
+
+de_magnitude_summary <- df_final_dea_and_anno_sum %>%
+  summarise(
+    total_events = n(),
+    high_res     = sum(`padj<alpha` > 1000),
+    low_res      = sum(`padj<alpha` < 100),
+    no_res       = sum(`padj<alpha` == 0),
+    # Proporciones
+    prop_high    = (high_res / total_events) * 100,
+    prop_low     = (low_res / total_events) * 100,
+    prop_no      = (no_res / total_events) * 100
+  )
+
+print(de_magnitude_summary)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) miRNA Family Annotation Summary
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Filtramos primero para trabajar solo con los eventos reactivos
+annotation_summary <- df_final_dea_and_anno_sum %>%
+  filter(`padj<alpha` > 0) %>%
+  summarise(
+    total_reactive_events = n(),
+    count_over_10         = sum(num_miRNA_fam >= 10, na.rm = TRUE),
+    proportion_over_10    = mean(num_miRNA_fam >= 10, na.rm = TRUE) * 100
+  )
+
+print(annotation_summary)
+
+```
+
+## 4. Validation of filtering thresholds and miRNA family coordination
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Thresholds
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Manuscript thresholds
+thr_srna <- 100   # Cutoff for robust global sRNA response (Fig 2)
+thr_fams <- 10    # Minimum responsive miRNA families (Fig 3 & Filtering)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) DE sRNA distribution (Figure 2)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Colors
+fill_col <- "#f1e6dbff"
+line_col <- darken(fill_col, 0.35)
+
+# Aggregate to one row per comparison
+dea_plot <- pipeline_summary_table %>%
+  group_by(comparison_id) %>%
+  summarise(
+    n_de = first(`padj<alpha`),
+    .groups = "drop"
+  ) %>%
+  filter(!is.na(n_de))
+
+# Stats for manuscript
+events_with_de_sRNAs   <- dea_plot %>% filter(n_de > 0)
+n_events_with_de_sRNAs <- nrow(events_with_de_sRNAs)
+
+# Build Tail ECDF: P(n_de >= X)
+tail_df <- dea_plot %>%
+  count(n_de, name = "n") %>%
+  arrange(n_de) %>%
+  mutate(frac_ge = rev(cumsum(rev(n))) / sum(n))
+
+pct_gt100_plot <- mean(dea_plot$n_de > thr_srna, na.rm = TRUE)
+
+# Generate Figure 2
+p_fig2 <- ggplot(tail_df, aes(x = n_de, y = frac_ge)) +
+  geom_area(
+    fill = "#f1e6dbff",
+    alpha = 0.35
+  ) +
+  geom_step(
+    direction = "hv",
+    color = darken("#f1e6dbff", 0.35),
+    linewidth = 0.9
+  ) +
+  geom_vline(
+    xintercept = thr_srna,
+    linetype = 2,
+    color = darken("#f1e6dbff", 0.35),
+    linewidth = 0.6
+  ) +
+  annotate(
+    "text",
+    x = thr_srna,
+    y = min(0.98, pct_gt100_plot + 0.05),
+    label = paste0(round(100 * pct_gt100_plot, 1), "% > ", thr_srna),
+    hjust = -0.05,
+    size = 3.5
+  ) +
+  scale_y_continuous(
+    name = "Stress events (%)",
+    labels = percent_format(accuracy = 1),
+    limits = c(0, 1),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  scale_x_continuous(
+    name = "Differentially expressed sRNAs per stress event",
+    expand = expansion(mult = c(0, 0.02))
+  ) +
+  coord_cartesian(xlim = c(0, 20000)) +
+  theme_few() +
+  theme(
+    panel.grid.major.x = element_blank()
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) miRN family coordination (Figure 3)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Extract family-level metrics
+fam_by_comp <- pipeline_summary_table %>%
+  group_by(comparison_id) %>%
+  summarise(
+    fam_total_raw = first(fam_members_same_pattern),
+    fam_diff      = first(fam_members_diff_pattern),
+    .groups = "drop"
+  )
+
+# Calculate coordination proportions
+fam_clean <- fam_by_comp %>%
+  filter(!is.na(fam_total_raw), !is.na(fam_diff)) %>%
+  mutate(
+    fam_total = fam_total_raw,
+    fam_same  = fam_total_raw - fam_diff
+  ) %>%
+  filter(fam_total > 0, fam_same >= 0, fam_diff >= 0) %>%
+  mutate(
+    prop_same_pct = 100 * fam_same / fam_total
+  )
+
+# Events with evaluable family information
+events_with_fam <- events_with_de_sRNAs %>%
+  select(comparison_id) %>%
+  left_join(
+    fam_clean %>% select(comparison_id, prop_same_pct),
+    by = "comparison_id"
+  ) %>%
+  filter(!is.na(prop_same_pct))
+
+# Create the dataframe required for the plot
+plot_data <- events_with_fam %>%
+  filter(prop_same_pct >= 50) %>%
+  mutate(
+    coord_bin = case_when(
+      prop_same_pct == 100 ~ "100%",
+      prop_same_pct >= 90  ~ "90–<100%",
+      prop_same_pct >= 80  ~ "80–<90%",
+      prop_same_pct >= 70  ~ "70–<80%",
+      prop_same_pct >= 60  ~ "60–<70%",
+      TRUE                 ~ "50–<60%"
+    ),
+    coord_bin = factor(
+      coord_bin,
+      levels = c(
+        "50–<60%",
+        "60–<70%",
+        "70–<80%",
+        "80–<90%",
+        "90–<100%",
+        "100%"
+      )
+    )
+  ) %>%
+  count(coord_bin) %>%
+  mutate(prop_events = 100 * n / sum(n))
+
+# Create the plot
+p_fig3_final <- ggplot(plot_data, aes(x = coord_bin, y = prop_events)) +
+  geom_col(
+    width = 0.75,
+    fill = "#f1e6dbff",
+    color = darken("#f1e6dbff", 0.35),
+    linewidth = 0.4
+  ) +
+  geom_text(
+    aes(label = paste0(round(prop_events, 1), "%")),
+    vjust = -0.4,
+    size = 3.5
+  ) +
+  scale_y_continuous(
+    name = "Stress events (%)",
+    limits = c(0, max(plot_data$prop_events) * 1.15),
+    expand = expansion(mult = c(0, 0.05))
+  ) +
+  scale_x_discrete(
+    name = "Coordinated miRNA families per stress event (%)"
+  ) +
+  theme_few() +
+  theme(
+    axis.text.x = element_text(angle = 0, hjust = 0.5),
+    panel.grid.major.x = element_blank()
+  )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Display and save the plots
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Display
+print(p_fig2)
+print(p_fig3_final)
+
+# Save
+ggsave(file.path(odir_summary, "01-Figure_2.pdf"), p_fig2, width = 8, height = 6)
+ggsave(file.path(odir_summary, "01-Figure_3.pdf"), p_fig3_final, width = 6, height = 6)
+
+```
+
+## Dataset overview
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Color palettes
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Event palettes
+event_base <- "#f1e6db"
+event_fill <- c(lighten(event_base, 0.06), event_base, darken(event_base, 0.12), darken(event_base, 0.22))
+event_edge <- c(darken(lighten(event_base, 0.06), 0.18), darken(event_base, 0.18), darken(event_base, 0.28), darken(event_base, 0.36))
+
+# Stress category palette
+sia_base <- "#78aeef"
+sia_fill <- c("Abiotic" = lighten(sia_base, 0.40), "Biotic" = sia_base, "Abiotic&Biotic" = darken(sia_base, 0.40))
+sia_edge <- c(darken(sia_fill["Abiotic"], 0.35), darken(sia_fill["Abiotic&Biotic"], 0.35), darken(sia_fill["Biotic"], 0.35))
+
+# Species classification palette
+spc_base <- "#f2a97c"
+spc_fill <- c("Dicotyledon" = lighten(spc_base, 0.40), "Monocotyledon" = spc_base)
+spc_edge <- c(darken(spc_fill["Dicotyledon"], 0.35), darken(spc_fill["Monocotyledon"], 0.35))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Bubble plot
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 2.1) Data preparation
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Lookup table: unique species-level annotations
+sp_lookup <- info_table_summary %>%
+  distinct(Species, Species_family, Species_classification)
+
+# Count distinct stress events (Id) per Species × SIA_classification (+ keep SIA_category)
+bubble_data <- info_table_summary %>%
+  group_by(Species, SIA_classification, SIA_category) %>%
+  summarise(n_events = n_distinct(Id), .groups = "drop") %>%
+  left_join(sp_lookup, by = "Species")
+
+# Unique lookup: SIA_classification -> SIA_category (to fill missing grid cells later)
+sia_cat_lookup <- bubble_data %>%
+  distinct(SIA_classification, SIA_category) %>%
+  group_by(SIA_classification) %>%
+  summarise(SIA_category = first(SIA_category), .groups = "drop")
+
+
+# 2.2) Axes ordering (species & stress classes)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Desired category ordering
+sia_cat_levels <- c("Abiotic", "Biotic", "Abiotic&Biotic")
+spc_levels     <- c("Dicotyledon", "Monocotyledon")
+
+# Explicit species order
+sp_order_vec <- c(
+  "Zea mays", "Triticum aestivum", "Oryza sativa", "Musa acuminata",
+  "Vitis vinifera", "Nicotiana benthamiana", "Solanum tuberosum",
+  "Solanum lycopersicum", "Capsicum annuum", "Medicago truncatula",
+  "Glycine max", "Brassica rapa", "Brassica napus", "Arabidopsis thaliana",
+  "Populus alba", "Cucumis melo", "Camellia sinensis", "Actinidia chinensis"
+)
+
+# Build species ordering table
+species_order <- bubble_data %>%
+  filter(n_events > 0) %>%
+  group_by(Species, Species_family, Species_classification) %>%
+  summarise(n_stresses = n_distinct(SIA_classification), .groups = "drop") %>%
+  mutate(Species = factor(Species, levels = sp_order_vec)) %>%
+  arrange(Species)
+
+# Stress-class ordering (x-axis)
+sia_order <- bubble_data %>%
+  filter(n_events > 0) %>%
+  group_by(SIA_classification, SIA_category) %>%
+  summarise(n_species = n_distinct(Species), .groups = "drop") %>%
+  mutate(SIA_category = factor(SIA_category, levels = sia_cat_levels)) %>%
+  arrange(SIA_category, desc(n_species), SIA_classification)
+
+# Final factor levels
+y_lvls <- species_order$Species
+x_lvls <- sia_order$SIA_classification
+
+
+# 2.3) Grid completion
+# ─────────────────────────────────────────────────────────────────────────────
+
+grid_df <- tidyr::expand_grid(
+  Species = factor(y_lvls, levels = y_lvls),
+  SIA_classification = factor(x_lvls, levels = x_lvls)
+)
+
+bubble_full <- grid_df %>%
+  left_join(
+    bubble_data %>%
+      mutate(
+        Species = factor(Species, levels = y_lvls),
+        SIA_classification = factor(SIA_classification, levels = x_lvls)
+      ) %>%
+      select(Species, SIA_classification, n_events),
+    by = c("Species", "SIA_classification")
+  ) %>%
+  mutate(n_events = tidyr::replace_na(n_events, 0)) %>%
+  left_join(
+    sia_cat_lookup %>%
+      mutate(SIA_classification = factor(SIA_classification, levels = x_lvls)),
+    by = "SIA_classification"
+  ) %>%
+  mutate(SIA_category = factor(trimws(as.character(SIA_category)), levels = sia_cat_levels))
+
+bubble_data <- bubble_data %>%
+  mutate(
+    SIA_category = factor(trimws(as.character(SIA_category)), levels = sia_cat_levels),
+    Species_classification = factor(trimws(as.character(Species_classification)), levels = spc_levels)
+  )
+
+
+# 2.4) Main bubble panel
+# ─────────────────────────────────────────────────────────────────────────────
+
+pad_disc <- expansion(add = 0.55)
+
+p_main <- ggplot(
+  dplyr::filter(bubble_full, n_events > 0),
+  aes(x = SIA_classification, y = Species)
+) +
+  geom_point(aes(size = n_events, fill = n_events, color = n_events), shape = 21, stroke = 0.6, alpha = 0.92) +
+  geom_text(aes(label = n_events, color = n_events), fontface = "bold", size = 3.4, show.legend = FALSE) +
+  scale_size_continuous(name = "Nº of events", range = c(4.5, 10.5), limits = c(1, max(bubble_full$n_events, na.rm = TRUE)), breaks = scales::breaks_pretty(n = 4)) +
+  scale_fill_gradientn(colours = event_fill, limits = c(1, max(bubble_full$n_events, na.rm = TRUE)), guide = "none") +
+  scale_color_gradientn(colours = event_edge, limits = c(1, max(bubble_full$n_events, na.rm = TRUE)), guide = "none") +
+  scale_x_discrete(limits = x_lvls, expand = pad_disc) +
+  scale_y_discrete(limits = y_lvls, expand = pad_disc) +
+  coord_cartesian(clip = "off") +
+  theme_minimal(base_size = 16) +
+  theme(panel.grid.major = element_line(color = "grey90", linewidth = 0.4),
+        panel.grid.minor = element_blank(),
+        panel.border     = element_blank(),
+        panel.background = element_rect(fill = "white", color = NA),
+        plot.background  = element_rect(fill = "white", color = NA),
+        axis.text.x      = element_text(angle = 45, hjust = 1),
+        legend.position  = "bottom",
+        legend.box       = "horizontal",
+        plot.margin      = margin(6, 6, 6, 6)) +
+  guides(size = guide_legend(title.position = "top", title.hjust = 0.5, override.aes = list(fill = event_base, color = darken(event_base, 0.25)))) +
+  labs(x = NULL, y = NULL)
+
+
+# 2.5) Marginal bars (top & right)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Top Bar
+top_data <- bubble_data %>%
+  filter(n_events > 0) %>%
+  group_by(SIA_classification, SIA_category) %>%
+  summarise(total_events = sum(n_events), .groups = "drop") %>%
+  mutate(SIA_classification = factor(SIA_classification, levels = x_lvls),
+         SIA_category       = factor(SIA_category, levels = sia_cat_levels))
+
+p_top <- ggplot(top_data, aes(x = SIA_classification, y = total_events)) +
+  geom_col(aes(fill = SIA_category, color = SIA_category), linewidth = 0.4) +
+  scale_fill_manual(values = sia_fill, drop = FALSE) +
+  scale_color_manual(values = sia_edge, drop = FALSE) +
+  scale_x_discrete(limits = x_lvls, expand = pad_disc) +
+  scale_y_continuous(limits = c(0, 25), breaks = seq(0, 25, by = 5), expand = expansion(mult = c(0, 0))) +
+  coord_cartesian(clip = "off") +
+  theme_minimal() +
+  theme(legend.position = "none", axis.title = element_blank(), axis.text = element_blank(),
+        axis.ticks.x = element_blank(), panel.grid.major.x = element_blank(),
+        panel.grid.minor = element_blank(), plot.margin = margin(6, 6, 0, 6))
+
+# Right Bar
+right_data <- bubble_data %>%
+  filter(n_events > 0) %>%
+  group_by(Species, Species_classification) %>%
+  summarise(total_events = sum(n_events), .groups = "drop") %>%
+  mutate(Species = factor(Species, levels = y_lvls),
+         Species_classification = factor(Species_classification, levels = spc_levels))
+
+p_right <- ggplot(right_data, aes(y = Species, x = total_events)) +
+  geom_col(aes(fill = Species_classification, color = Species_classification), linewidth = 0.4) +
+  scale_fill_manual(values = spc_fill, drop = FALSE) +
+  scale_color_manual(values = spc_edge, drop = FALSE) +
+  scale_y_discrete(limits = y_lvls, expand = pad_disc) +
+  scale_x_continuous(limits = c(0, 25), breaks = seq(0, 25, by = 5), expand = expansion(mult = c(0, 0))) +
+  coord_cartesian(clip = "off") +
+  theme_minimal() +
+  theme(legend.position = "none", axis.title = element_blank(), axis.text = element_blank(),
+        axis.ticks.y = element_blank(), panel.grid.major.y = element_blank(),
+        panel.grid.minor = element_blank(), plot.margin = margin(6, 6, 6, 0))
+
+
+# 2.6) Assembly
+# ─────────────────────────────────────────────────────────────────────────────
+
+strip <- 1.35
+main  <- 6.00
+
+final_plot <- (p_top + plot_spacer()) / (p_main + p_right) + 
+  plot_layout(widths = c(main, strip), heights = c(strip, main))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Donut plots (composition)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Species donut
+species_counts <- info_table_summary %>%
+  distinct(Species, Species_classification) %>%
+  mutate(Species_classification = trimws(as.character(Species_classification))) %>%
+  count(Species_classification, name = "n") %>%
+  rename(label = Species_classification, value = n)
+
+donut_species <- make_donut_data(species_counts, "label", "value")
+p_donut_species <- plot_donut_simple(donut_species, spc_fill, stroke = 1.9)
+
+# Stress donut
+stress_counts <- info_table_summary %>%
+  mutate(SIA_category = trimws(as.character(SIA_category))) %>%
+  group_by(SIA_category) %>%
+  summarise(n_events = n_distinct(SIA_classification), .groups = "drop") %>%
+  rename(label = SIA_category, value = n_events)
+
+donut_stress <- make_donut_data(stress_counts, "label", "value")
+p_donut_stress <- plot_donut_simple(donut_stress, sia_fill, stroke = 1.9)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Display and save the plots
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Display
+final_plot
+p_donut_species
+p_donut_stress
+
+# Save
+ggsave(filename = paste(odir_summary, "02-Data_features_new_bubble.pdf", sep = "/"),   plot = final_plot, device = "pdf", width = 14, height = 10, dpi = 300)
+ggsave(filename = paste(odir_summary, "02-Data_features_new_donut_sp.pdf", sep = "/"), plot = p_donut_species, width = 4, height = 4)
+ggsave(filename = paste(odir_summary, "02-Data_features_new_donut_st.pdf", sep = "/"), plot = p_donut_stress, width = 4, height = 4)
+
+```
+
+
+## Checkpoint. Save objects
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Save key objects for downstream scripts
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Saving info_table_summary
+saveRDS(info_table_summary, file = file.path(checkpoint_data_overview_dir, "info_table_summary.rds"))
+```
+
+

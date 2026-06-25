@@ -1,0 +1,102 @@
+agrobacterium,Agrobacterium,Biotic,Bacteria,Bacteria
+clas,Candidatus Liberibacter asiaticus (CLas),Biotic,Bacteria,Bacteria
+xanthomonas-oryzae,Xanthomonas oryzae,Biotic,Bacteria,Bacteria
+xanthomonas-oryzae(BAI11),Xanthomonas oryzae(BAI11),Biotic,Bacteria,Bacteria
+xanthomonas-oryzae(BLS256),Xanthomonas oryzae(BLS256),Biotic,Bacteria,Bacteria
+xanthomonas-oryzae(MAI1),Xanthomonas oryzae(MAI1),Biotic,Bacteria,Bacteria
+copper-deficiency,Copper deficiency,Abiotic,Soil Compound deficiency,Soil coumpounds alterations
+fe-deficiency,Fe deficiency,Abiotic,Soil Compound deficiency,Soil coumpounds alterations
+nitrogen-deficiency,Nitrogen deficiency,Abiotic,Soil Compound deficiency,Soil coumpounds alterations
+phosphorus-deficiency,Phosphorus deficiency,Abiotic,Soil Compound deficiency,Soil coumpounds alterations
+pi-deficiency,Inorganic phosphate deficiency,Abiotic,Soil Compound deficiency,Soil coumpounds alterations
+potassium-deficiency,Potassium deficiency,Abiotic,Soil Compound deficiency,Soil coumpounds alterations
+sulfur-deficiency,Sulfur deficiency,Abiotic,Soil Compound deficiency,Soil coumpounds alterations
+aluminium-excess,Aluminium excess,Abiotic,Soil Compound excess,Soil coumpounds alterations
+amonium-excess,Amonium excess,Abiotic,Soil Compound excess,Soil coumpounds alterations
+cadmium-excess,Cadmium excess,Abiotic,Soil Compound excess,Soil coumpounds alterations
+calcium-excess,Calcium excess,Abiotic,Soil Compound excess,Soil coumpounds alterations
+chromium-excess,Chromium excess,Abiotic,Soil Compound excess,Soil coumpounds alterations
+copper-excess,Copper excess,Abiotic,Soil Compound excess,Soil coumpounds alterations
+nitrogen-excess,Nitrogen excess,Abiotic,Soil Compound excess,Soil coumpounds alterations
+high-co2,High CO2,Abiotic,CO2,CO2
+alternaria-alternata,Alternaria alternata,Biotic,Fungus,Fungus
+alternaria-brassicicola,Alternaria brassicicola,Biotic,Fungus,Fungus
+alternaria-solani,Alternaria solani,Biotic,Fungus,Fungus
+botrytis-cinerea,Botrytis cinerea,Biotic,Fungus,Fungus
+colletotrichum-gloeosporioides,Colletotrichum gloeosporioides,Biotic,Fungus,Fungus
+didymella-bellidis,Didymella bellidis,Biotic,Fungus,Fungus
+didymella-segeticola,Didymella segeticola,Biotic,Fungus,Fungus
+epicoccum-sorghinum,Epicoccum sorghinum,Biotic,Fungus,Fungus
+fusarium-virgliforme,Fusarium virgliforme,Biotic,Fungus,Fungus
+lasiodiplodia-theobromae,Lasiodiplodia theobromae,Biotic,Fungus,Fungus
+magnaporthe-oryzae,Magnaporthe oryzae,Biotic,Fungus,Fungus
+monosporascus,Monosporascus,Biotic,Fungus,Fungus
+pestaiotiopsis-trachicarpicola,Pestaiotiopsis trachicarpicola,Biotic,Fungus,Fungus
+puccinia-striiformis,Puccinia striiformis,Biotic,Fungus,Fungus
+pyrenophora-graminea,Pyrenophora graminea,Biotic,Fungus,Fungus
+rhizoctonia-solani,Rhizoctonia solani,Biotic,Fungus,Fungus
+verticillium-wilt,Verticillium wilt,Biotic,Fungus,Fungus
+zymoseptoria-tritici,Zymoseptoria tritici,Biotic,Fungus,Fungus
+epicoccum-nigrum,Epicoccum nigrum,Biotic,Fungus,Fungus
+bph,Brown planthopper (BPH),Biotic,Insect,Insect
+high-light,High light,Abiotic,Light-Radiation,Light-Radiation
+short-day,Short day,Abiotic,Light-Radiation,Light-Radiation
+uv,UV,Abiotic,Light-Radiation,Light-Radiation
+globodera-rostochiensis,Globodera rostochiensis,Biotic,Nematode,Nematode
+meloidogyne-graminicola,Meloidogyne graminicola,Biotic,Nematode,Nematode
+meloidogyne-javanica,Meloidogyne javanica,Biotic,Nematode,Nematode
+soybean-cyst-nematode,Soybean cyst nematode,Biotic,Nematode,Nematode
+hyaloperonospora-parasitica,Hyaloperonospora parasitica,Biotic,Oomycete,Oomycete
+phytophthora-capsici,Phytophthora capsici,Biotic,Oomycete,Oomycete
+phytophthora-infestans(11388),Phytophthora infestans(11388),Biotic,Oomycete,Oomycete
+phytophthora-infestans(88069),Phytophthora infestans(88069),Biotic,Oomycete,Oomycete
+pseudoperonospora-cubensis,Pseudoperonospora cubensis,Biotic,Oomycete,Oomycete
+osmotic,Osmotic stress,Abiotic,Osmotic,Osmotic
+alkali,Alkali,Abiotic,pH,pH
+ay-phytoplasma,AY phytoplasma,Biotic,Phytoplasma,Phytoplasma
+cps,Candidatus Phytoplasma solani,Biotic,Phytoplasma,Phytoplasma
+flavescence-doree,Flavescence doree,Biotic,Phytoplasma,Phytoplasma
+plasmodiophora-brassicae,Plasmodiophora brassicae,Biotic,Plasmodiophora,Plasmodiophora
+salt,Salinity,Abiotic,Salt,Salt
+cold,Cold,Abiotic,Low Temperature,Temperature alterations
+heat,Heat,Abiotic,High Temperature,Temperature alterations
+afcvd,Apple fruit crinkle viroid,Biotic,Viroid,Viroid
+hsvd,Hop Stunt Viroid,Biotic,Viroid,Viroid
+arwv-1,Apple rubbery wood virus 1,Biotic,Virus,Virus
+bcmv,Bean Common Mosaic Virus (BCMV),Biotic,Virus,Virus
+cacv,Capsicum chlorosis virus (CaCV),Biotic,Virus,Virus
+camv(CM184I),Cauliflower Mosaic Virus (CM184I),Biotic,Virus,Virus
+cmv,Cucumber Mosaic Virus,Biotic,Virus,Virus
+cymmv&orsv,CymMV and ORSV,Biotic,Virus,Virus
+hrcv,Hippeastrum chlorotic ringspot orthotospovirus ,Biotic,Virus,Virus
+mrcv,Mal de Río Cuarto virus (MRCV),Biotic,Virus,Virus
+pstvd,Potato spindle tuber viroid (PSTVd) (virus),Biotic,Virus,Virus
+psv-p,peanut stunt virus strain P (PSV-P),Biotic,Virus,Virus
+pvy(n-wilga),Potato virus Y Strain N-Wilga (N-wilga),Biotic,Virus,Virus
+pvy(ntn),Potato virus Y Strain NTN (PVYNTN),Biotic,Virus,Virus
+rsv,Rice stripe virus (RSV),Biotic,Virus,Virus
+spcsv,Sweet potato chlorotic stunt virus (SPCSV),Biotic,Virus,Virus
+spfmv,Sweet potato feathery mottle virus (SPFMV),Biotic,Virus,Virus
+srmv,Sorghum mosaic virus (SrMV),Biotic,Virus,Virus
+tcv,Turnip Crinkle Virus,Biotic,Virus,Virus
+tolcv,Tomato leaf curl virus (ToLCV),Biotic,Virus,Virus
+tomv,Tomato mosaic virus (ToMV),Biotic,Virus,Virus
+tswv,Tomato spotted wilt orthotospovirus (TSWV),Biotic,Virus,Virus
+tumv,Turnip mosaic virus (TuMV),Biotic,Virus,Virus
+tuyv,Turnip yellows virus(TuYV),Biotic,Virus,Virus
+tylcv,Tomato yellow leaf curl virus (TYLCV),Biotic,Virus,Virus
+spcsv&spfmv,SPCSV and SPFMV,Biotic,Virus,Virus
+tswv&hrcv,TSWV and HRCV,Biotic,Virus,Virus
+smv,Soybean mosaic virus (SMV),Biotic,Virus,Virus
+foolding,Foolding,Abiotic,Water excess,Water availability
+drought,Drought,Abiotic,Water deficiency,Water availability
+drought&salt,Drought and salt,Abiotic,Water availability&Salt,Combined Abiotic stress 
+cold&short-day,Cold and short day,Abiotic,Temperature&Light-Radiation,Combined Abiotic stress 
+cold&salt,Cold and salt,Abiotic,Temperature&Salt,Combined Abiotic stress 
+cold&salt&short-day,"Cold, salt, and short day",Abiotic,Temperature&Salt&Light-Radiation,Combined Abiotic stress 
+cold&drought,Cold and drought,Abiotic,Temperature&Water availability,Combined Abiotic stress 
+drought&heat,Drought and heat,Abiotic,Temperature&Water availability,Combined Abiotic stress 
+funneliformis-mosseae&heat,Funneliformis mosseae and Heat,Abiotic&Biotic,Fungus&Temperature,Combined abiotic Biotic Stress
+rhizoglomus-irregulare&heat,Rhizoglomus irregulare and Heat,Abiotic&Biotic,Fungus&Temperature,Combined abiotic Biotic Stress
+drought&monosporascus,Drought and monosporascus,Abiotic&Biotic,Water availability&Fungus,Combined abiotic Biotic Stress
+tvcv,Turnip Vein Clearing Virus,Biotic,Virus,Virus

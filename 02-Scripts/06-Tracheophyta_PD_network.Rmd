@@ -1,0 +1,1179 @@
+---
+title: "Global_analysis"
+author: "Antonio"
+date: "2025-07-02"
+output: html_document
+---
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load libraries used directly in this script
+suppressMessages({
+  library(dplyr)
+  library(purrr)
+  library(ggplot2)
+  library(visNetwork)
+  library(writexl)
+  library(here)
+})
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+source("R/00-Config.R")
+source(here("R", "06-Functions_PDNet_tracheophyta.R"))
+
+```
+
+
+# 2. Data Loading
+
+```{r}
+
+# 1.1) Create species metadata dataframe
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Species info dataframe
+sp_names <- read.csv(species_name_path, sep = ";", header = TRUE, check.names = FALSE)
+colnames(sp_names) <- c('Species_id', 'Species', 'Species_category', 'Species_classification', 'Species_family')
+
+# 1.3) Objects from 05-lss-miRNA_targets_protein_domains.Rmd
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Load master dataframes for Generalist, Intermediate and Family-specific
+cdna_pep_psRNATarget_go_interproscan_Generalist_df <- readRDS(file.path(checkpoint_protein_domains_dir, "01-cdna_pep_psRNATarget_go_ipr_Generalist.rds"))
+cdna_pep_psRNATarget_go_interproscan_Intermediate_df <- readRDS(file.path(checkpoint_protein_domains_dir, "02-cdna_pep_psRNATarget_go_ipr_Intermediate.rds"))
+cdna_pep_psRNATarget_go_interproscan_famSpec_df <- readRDS(file.path(checkpoint_protein_domains_dir, "03-cdna_pep_psRNATarget_go_ipr_Famspec.rds"))
+
+# Load protein domain representation dataframe
+df_importance_domains_generalist    <- readRDS(file.path(checkpoint_protein_domains_dir, "01-Protein_domain_representation_Gen_df.rds"))
+df_importance_domains_intermediate  <- readRDS(file.path(checkpoint_protein_domains_dir, "02-Protein_domain_representation_Int_df.rds"))
+df_importance_domains_famspec       <- readRDS(file.path(checkpoint_protein_domains_dir, "03-Protein_domain_representation_df_Famspec.rds"))
+
+# Load protein domain enrichment results
+prot_domain_enrichment_results <- readRDS(file.path(checkpoint_protein_domains_dir, "04-Protein_domain_enrichment_df.rds"))
+
+```
+
+
+# 3. Identify orthologous miRNA pairs for each group.
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. Prepare the dataframes used for all miRNA groups.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# List all OrthoFinder TSV result files
+orthofinder_tsv_files <- list.files(
+  path = orthofinder_dir_path,
+  pattern = "\\.tsv$",
+  full.names = TRUE
+)
+
+# Species → family lookup table
+sp2fam <- sp_names %>%
+  dplyr::select(Species, Species_family) %>%
+  distinct()
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  2. Extract ortholog pairs involving these targets and annotate whether they cross plant families
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist miRNAs
+orth_Gen <- purrr::map_dfr(orthofinder_tsv_files, ~ get_mirna_regulated_ortholog_pairs(f = .x, annot_pep = cdna_pep_psRNATarget_go_interproscan_Generalist_df))
+
+# Intermediate miRNAs
+orth_Int <- purrr::map_dfr(orthofinder_tsv_files, ~ get_mirna_regulated_ortholog_pairs(f = .x, annot_pep = cdna_pep_psRNATarget_go_interproscan_Intermediate_df))
+
+# Family-specific miRNAs
+orth_FS <- purrr::map_dfr(orthofinder_tsv_files, ~ get_mirna_regulated_ortholog_pairs(f = .x, annot_pep = cdna_pep_psRNATarget_go_interproscan_famSpec_df))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. Add plant family and species information
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist miRNAs
+orth_Gen_labeled <- orth_Gen %>%
+  left_join(sp2fam, by = c("Species_focal" = "Species")) %>%
+  dplyr::rename(Family_focal = Species_family) %>%
+  left_join(sp2fam, by = c("Species_ortholog" = "Species")) %>%
+  dplyr::rename(Family_ortholog = Species_family) %>%
+  mutate(
+    same_family = Family_focal == Family_ortholog
+  )
+
+# Intermediate miRNAs
+orth_Int_labeled <- orth_Int %>%
+  left_join(sp2fam, by = c("Species_focal" = "Species")) %>%
+  dplyr::rename(Family_focal = Species_family) %>%
+  left_join(sp2fam, by = c("Species_ortholog" = "Species")) %>%
+  dplyr::rename(Family_ortholog = Species_family) %>%
+  mutate(
+    same_family = Family_focal == Family_ortholog
+  )
+
+# Family-specific miRNAs
+orth_FS_labeled <- orth_FS %>%
+  left_join(sp2fam, by = c("Species_focal" = "Species")) %>%
+  dplyr::rename(Family_focal = Species_family) %>%
+  left_join(sp2fam, by = c("Species_ortholog" = "Species")) %>%
+  dplyr::rename(Family_ortholog = Species_family) %>%
+  mutate(
+    same_family = Family_focal == Family_ortholog
+  )
+
+```
+
+
+# 4. Generate dataframes to construct PD co-occurrence networks for Generalist, Intermediate, and Family-specific groups.
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. Create Network dataframes
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Color palette
+pal <- colorRampPalette(c("#4A6FA5", "#dcdcdc", "#c24a3a"))
+
+# Create a base network dataframes for Generalist miRNA targets
+net_generalist <- build_domain_network_data(
+  interproscan_df       = cdna_pep_psRNATarget_go_interproscan_Generalist_df,
+  orth_pairs_df         = orth_Gen_labeled,
+  sp_names              = sp_names,
+  df_importance_domains = df_importance_domains_generalist,
+  pal                   = pal,
+  orthology_suffix      = "crossfam"
+)
+
+# Create a base network dataframes for Intermediate miRNA targets
+net_intermediate <- build_domain_network_data(
+  interproscan_df       = cdna_pep_psRNATarget_go_interproscan_Intermediate_df,
+  orth_pairs_df         = orth_Int_labeled,
+  sp_names              = sp_names,
+  df_importance_domains = df_importance_domains_intermediate,
+  pal                   = pal,
+  orthology_suffix      = "crossfam"
+)
+
+# Create a base network dataframes for Family-Specific miRNA targets
+net_family_specific <- build_domain_network_data(
+  interproscan_df       = cdna_pep_psRNATarget_go_interproscan_famSpec_df,
+  orth_pairs_df         = orth_FS_labeled,
+  sp_names              = sp_names,
+  df_importance_domains = df_importance_domains_famspec,
+  pal                   = pal,
+  orthology_suffix      = "crossfam"
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. Generate per-group vectors of broadly enriched protein domains
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Add plant family info to prot_domain_enrichment_results
+enrichment_with_family <- prot_domain_enrichment_results %>%
+  dplyr::left_join(
+    sp_names %>% dplyr::select(Species, Species_family),
+    by = "Species"
+  )
+
+# Count the number of distinct plant families in which each domain is enriched, per group
+domains_by_group <- enrichment_with_family %>%
+  dplyr::group_by(group, ipr_desc) %>%
+  dplyr::summarise(
+    n_families = dplyr::n_distinct(Species_family),
+    .groups = "drop"
+  ) %>%
+  dplyr::filter(n_families >= 2)
+
+# Build vectors with the enriched domains of each group
+domains_generalist     <- domains_by_group %>%
+  dplyr::filter(group == "Generalist")     %>% dplyr::pull(ipr_desc)
+
+domains_intermediate   <- domains_by_group %>%
+  dplyr::filter(group == "Intermediate")   %>% dplyr::pull(ipr_desc)
+
+domains_family_specific <- domains_by_group %>%
+  dplyr::filter(group == "FamilySpecific") %>% dplyr::pull(ipr_desc)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. Select connected and enriched nodes
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist
+net_generalist_dfs <- list(
+    nodes_gene = filter_nodes_by_edges_or_domains(
+      nodes         = net_generalist$nodes_gene,
+      edges         = net_generalist$edges,
+      keep_domains = domains_generalist
+    ),
+    edges = net_generalist$edges
+  )
+
+# Intermediate
+net_intermediate_dfs <- list(
+    nodes_gene = filter_nodes_by_edges_or_domains(
+      nodes         = net_intermediate$nodes_gene,
+      edges         = net_intermediate$edges,
+      keep_domains = domains_intermediate
+    ),
+    edges = net_intermediate$edges
+  )
+
+
+# Family-specific
+net_famSpec_dfs <- list(
+    nodes_gene = filter_nodes_by_edges_or_domains(
+      nodes         = net_family_specific$nodes_gene,
+      edges         = net_family_specific$edges,
+      keep_domains = domains_family_specific
+    ),
+    edges = net_family_specific$edges
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. Prepare Edges dataframes for Cytoscape
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist
+Generalist_network_dfs <- prepare_network_for_cytoscape(
+  nodes_df = net_generalist_dfs$nodes_gene, 
+  edges_df = net_generalist_dfs$edges
+)
+
+# Intermediate
+Intermediate_network_dfs <- prepare_network_for_cytoscape(
+  nodes_df = net_intermediate_dfs$nodes_gene, 
+  edges_df = net_intermediate_dfs$edges
+)
+
+# Family-Specific
+FamSpec_network_dfs <- prepare_network_for_cytoscape(
+  nodes_df = net_famSpec_dfs$nodes_gene, 
+  edges_df = net_famSpec_dfs$edges
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4. Build Networks (visNetwork)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist – gene level
+network_generalist_gene_all <- visNetwork(Generalist_network_dfs$nodes, Generalist_network_dfs$edges, height = "1000px", width = "100%") %>%
+  visOptions(highlightNearest = TRUE, nodesIdSelection = TRUE) %>%
+  visEdges(smooth = FALSE, scaling = list(min = 1, max = 15)) %>%
+  visNodes(scaling = list(min = 10, max = 40)) %>%
+  visPhysics(solver = "forceAtlas2Based", stabilization = TRUE)
+
+# Intermediate – gene level
+network_intermediate_gene_all <- visNetwork(Intermediate_network_dfs$nodes, Intermediate_network_dfs$edges, height = "1000px", width = "100%") %>%
+  visOptions(highlightNearest = TRUE, nodesIdSelection = TRUE) %>%
+  visEdges(smooth = FALSE, scaling = list(min = 1, max = 15)) %>%
+  visNodes(scaling = list(min = 10, max = 40)) %>%
+  visPhysics(solver = "forceAtlas2Based", stabilization = TRUE)
+
+# FamilySpecific – gene level
+network_family_specific_gene_all <- visNetwork(FamSpec_network_dfs$nodes, FamSpec_network_dfs$edges, height = "1000px", width = "100%") %>%
+  visOptions(highlightNearest = TRUE, nodesIdSelection = TRUE) %>%
+  visEdges(smooth = FALSE, scaling = list(min = 1, max = 15)) %>%
+  visNodes(scaling = list(min = 10, max = 40)) %>%
+  visPhysics(solver = "forceAtlas2Based", stabilization = TRUE)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5. Save the networks
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist
+visSave(network_generalist_gene_all,
+        file = paste0(odir_networks, "/01-Generalist_network.html"),
+        selfcontained = TRUE)
+
+# Intermediate
+visSave(network_intermediate_gene_all,
+        file = paste0(odir_networks, "/02-Intermediate_network.html") ,
+        selfcontained = TRUE)
+
+# Family-specific
+visSave(network_family_specific_gene_all,
+        file = paste0(odir_networks, "/03-Family-specific_network.html") ,
+        selfcontained = TRUE)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6. Save dataframes for Cytoscape
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist
+write.table(Generalist_network_dfs$nodes,
+            paste0(odir_cytoscape, "/01-Generalist_nodes.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+write.table(Generalist_network_dfs$edges,
+            paste0(odir_cytoscape, "/01-Generalist_edges.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+
+# Intermediate
+write.table(Intermediate_network_dfs$nodes,
+            paste0(odir_cytoscape, "/02-Intermediate_nodes.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+write.table(Intermediate_network_dfs$edges,
+            paste0(odir_cytoscape, "/02-Intermediate_edges.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+
+# Family-Specific
+write.table(FamSpec_network_dfs$nodes,
+            paste0(odir_cytoscape, "/03-Family-Specific_nodes.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+write.table(FamSpec_network_dfs$edges,
+            paste0(odir_cytoscape, "/03-Family-Specific_edges.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+
+```
+
+
+# 5. Prepare dataframes to construct co-occurrence networks of ENRICHED domains for the Generalist, Intermediate, and Family-specific groups.
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. Filter networks to select enriched domains and their co-occurring partners.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist
+net_generalist_filt <- filter_network_by_enrichment(
+  net_data      = Generalist_network_dfs,
+  enrichment_df = enrichment_with_family,
+  focal_group   = "Generalist",
+  min_families  = 2
+)
+
+# Intermediate
+net_intermediate_filt <- filter_network_by_enrichment(
+  net_data      = Intermediate_network_dfs,
+  enrichment_df = enrichment_with_family,
+  focal_group   = "Intermediate",
+  min_families  = 2
+)
+
+# FamilySpecific
+net_family_specific_filt <- filter_network_by_enrichment(
+  net_data      = FamSpec_network_dfs,
+  enrichment_df = enrichment_with_family,
+  focal_group   = "FamilySpecific",
+  min_families  = 2
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. Build EPD networks
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist – gene level
+enriched_network_generalist_gene <- visNetwork(net_generalist_filt$nodes, net_generalist_filt$edges, height = "1000px", width = "100%") %>%
+  visOptions(highlightNearest = TRUE, nodesIdSelection = TRUE) %>%
+  visEdges(smooth = FALSE, scaling = list(min = 1, max = 15)) %>%
+  visNodes(scaling = list(min = 10, max = 40)) %>%
+  visPhysics(solver = "forceAtlas2Based", stabilization = TRUE)
+
+# Intermediate – gene level
+enriched_network_intermediate_gene <- visNetwork(net_intermediate_filt$nodes, net_intermediate_filt$edges, height = "1000px", width = "100%") %>%
+  visOptions(highlightNearest = TRUE, nodesIdSelection = TRUE) %>%
+  visEdges(smooth = FALSE, scaling = list(min = 1, max = 15)) %>%
+  visNodes(scaling = list(min = 10, max = 40)) %>%
+  visPhysics(solver = "forceAtlas2Based", stabilization = TRUE)
+
+# FamilySpecific – gene level
+enriched_network_family_specific_gene <- visNetwork(net_family_specific_filt$nodes, net_family_specific_filt$edges, height = "1000px", width = "100%") %>%
+  visOptions(highlightNearest = TRUE, nodesIdSelection = TRUE) %>%
+  visEdges(smooth = FALSE, scaling = list(min = 1, max = 15)) %>%
+  visNodes(scaling = list(min = 10, max = 40)) %>%
+  visPhysics(solver = "forceAtlas2Based", stabilization = TRUE)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5. Save dataframes for Cytoscape
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist
+write.table(net_generalist_filt$nodes,
+            paste0(odir_ED_networks, "/01-Generalist_nodes.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+write.table(net_generalist_filt$edges,
+            paste0(odir_ED_networks, "/01-Generalist_edges.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+
+# Intermediate
+write.table(net_intermediate_filt$nodes,
+            paste0(odir_ED_networks, "/02-Intermediate_nodes.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+write.table(net_intermediate_filt$edges,
+            paste0(odir_ED_networks, "/02-Intermediate_edges.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+
+# Family-Specific
+write.table(net_family_specific_filt$nodes,
+            paste0(odir_ED_networks, "/03-Family-Specific_nodes.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+write.table(net_family_specific_filt$edges,
+            paste0(odir_ED_networks, "/03-Family-Specific_edges.tsv"),
+            sep="\t",
+            row.names=FALSE,
+            quote = FALSE)
+
+
+```
+
+
+# 6. Generate unified names for the functional modules across the three networks.
+
+```{r}
+
+# Generate unified names
+unified_module_names <- assign_module_labels_tracheophyta(
+  net_fam_spec     = FamSpec_network_dfs,
+  net_generalist   = Generalist_network_dfs,
+  net_intermediate = Intermediate_network_dfs
+)
+
+# New node dataframes (for plotting only)
+net_generalist_with_modules_dfs <- unified_module_names$generalist$nodes_labeled
+net_intermediate_with_modules_dfs <- unified_module_names$intermediate$nodes_labeled
+net_famSpec_with_modules_dfs <- unified_module_names$fam_spec$nodes_labeled
+
+```
+
+
+# 7. Generate boxplots for cross-family orthology and RRI.
+
+```{r}
+
+# We generate two complementary boxplots to characterize the landscape of the modules. 
+#
+# 1. Orthology Plot: Displays the full distribution of cross-family orthology 
+#    levels for all nodes, identifying modules with conserved ancestral cores.
+#
+# 2. RRI Plot (Hybrid filtering): To highlight the most representative and 
+#    biologically active components, we filter the RRI distribution. We retain 
+#    nodes that are either in the per-module top quartile (Q75) OR have an 
+#    absolute RRI > 0.5. 
+#
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. Boxplot Network Visualization
+# ─────────────────────────────────────────────────────────────────────────────
+
+orthology_palette <- colorRampPalette(c("#4A6FA5", "#dcdcdc", "#c24a3a"))
+res_plots_gen   <- plot_module_boxplots(unified_module_names$generalist, min_rri_threshold = 0.5, pal_orth = orthology_palette, title_rri = "Orthology per Module")
+res_plots_int   <- plot_module_boxplots(unified_module_names$intermediate, min_rri_threshold = 0.5, pal_orth = orthology_palette, title_rri = "Orthology per Module")
+res_plots_fam   <- plot_module_boxplots(unified_module_names$fam_spec, min_rri_threshold = 0.5, pal_orth = orthology_palette, title_rri = "Orthology per Module")
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1.Save the boxplots
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generalist
+ggsave(paste0(odir_plots, "/01-Generalist_Orthology_Boxplot.pdf"),
+       plot = res_plots_gen$plots$plot_orth, width = 4, height = 12, units = "in")
+ggsave(paste0(odir_plots, "/02-Generalist_RRI_Boxplot.pdf"),
+       plot = res_plots_gen$plots$plot_rri, width = 4, height = 12, units = "in")
+
+# Intermediate
+ggsave(paste0(odir_plots, "/03-Intermediate_Orthology_Boxplot.pdf"),
+       plot = res_plots_int$plots$plot_orth, width = 4, height = 12, units = "in")
+ggsave(paste0(odir_plots, "/04-Intermediate_RRI_Boxplot.pdf"),
+       plot = res_plots_int$plots$plot_rri, width = 4, height = 12, units = "in")
+
+# Family-specific
+ggsave(paste0(odir_plots, "/05-FamilySpecific_Orthology_Boxplot.pdf"),
+       plot = res_plots_fam$plots$plot_orth, width = 4, height = 12, units = "in")
+ggsave(paste0(odir_plots, "/06-FamilySpecific_RRI_Boxplot.pdf"),
+       plot = res_plots_fam$plots$plot_rri, width = 4, height = 12, units = "in")
+
+```
+
+
+# 8. Checkpoint. Save objects
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Save objects
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Prepare a list with the dataframes of FS-miRNAs network
+FamSpec_network_dfs_to_export = list(
+  nodes = net_famSpec_with_modules_dfs,
+  edges = FamSpec_network_dfs$edges
+)
+
+# Prepare a list with the dataframes of Generalist miRNAs network
+Generalist_network_dfs_to_export = list(
+  nodes = net_generalist_with_modules_dfs,
+  edges = Generalist_network_dfs$edges
+)
+
+# Prepare a list with the dataframes of Intermediate miRNAs network
+Intermediate_network_dfs_to_export = list(
+  nodes = net_intermediate_with_modules_dfs,
+  edges = Intermediate_network_dfs$edges
+)
+
+# Saving the network dataframes for Generalist, Intermediate and Family-specific miRNAs
+saveRDS(unified_module_names$fam_spec$label_summary,     file = file.path(checkpoint_tracheophyta_networks_dir, "01-FamSpec_network_label_summary.rds"))
+saveRDS(unified_module_names$generalist$label_summary,   file = file.path(checkpoint_tracheophyta_networks_dir, "02-Generalist_network_label_summary.rds"))
+saveRDS(unified_module_names$intermediate$label_summary, file = file.path(checkpoint_tracheophyta_networks_dir, "03-Intermediate_network_label_summary.rds"))
+saveRDS(FamSpec_network_dfs_to_export,                   file = file.path(checkpoint_tracheophyta_networks_dir, "01-FamSpec_network_dfs.rds"))
+saveRDS(Generalist_network_dfs_to_export,                file = file.path(checkpoint_tracheophyta_networks_dir, "02-Generalist_network_dfs.rds"))
+saveRDS(Intermediate_network_dfs_to_export,              file = file.path(checkpoint_tracheophyta_networks_dir, "03-Intermediate_network_dfs.rds"))
+
+```
+
+
+# 9. Data export for manuscript preparation
+
+```{r}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare Node dataframes
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1.1) Generalist
+# ─────────────────────────────────────────────────────────────────────────────
+nodes_generalist_table_paper <- net_generalist_with_modules_dfs %>%
+  dplyr::select(
+    ipr_acc,
+    id,
+    local_label,
+    prop_gene_with_crossfam_ortholog,
+    median_rri_genes,
+    mad_rri_genes,
+    n_families_domain,
+    value
+  ) %>%
+  dplyr::rename(
+    `IPR accession` = ipr_acc,
+    `Protein domain` = id,
+    `Module` = local_label,
+    `Cross-family orthogroup overlap` = prop_gene_with_crossfam_ortholog,
+    `Median DRRI` = median_rri_genes,
+    `MAD DRRI` = mad_rri_genes,
+    `Plant families (n)` = n_families_domain,
+    `Plant families (%)` = value
+  ) %>%
+  mutate(
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRD",
+      `IPR accession`
+    ) 
+  ) %>%
+  arrange(
+    as.numeric(gsub("MG([0-9]+).*", "\\1", Module)),
+    desc(`Cross-family orthogroup overlap`)
+  )
+
+# 1.2) Intermediate
+# ─────────────────────────────────────────────────────────────────────────────
+nodes_intermediate_table_paper <- net_intermediate_with_modules_dfs %>%
+  dplyr::select(
+    ipr_acc,
+    id,
+    local_label,
+    prop_gene_with_crossfam_ortholog,
+    median_rri_genes,
+    mad_rri_genes,
+    n_families_domain,
+    value
+  ) %>%
+  dplyr::rename(
+    `IPR accession` = ipr_acc,
+    `Protein domain` = id,
+    `Module` = local_label,
+    `Cross-family orthogroup overlap` = prop_gene_with_crossfam_ortholog,
+    `Median DRRI` = median_rri_genes,
+    `MAD DRRI` = mad_rri_genes,
+    `Plant families (n)` = n_families_domain,
+    `Plant families (%)` = value
+  ) %>%
+  mutate(
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRD",
+      `IPR accession`
+    ) 
+  ) %>%
+  arrange(
+    as.numeric(gsub("MI([0-9]+).*", "\\1", Module)),
+    desc(`Cross-family orthogroup overlap`)
+  )
+
+# 1.3) Family-specific
+# ─────────────────────────────────────────────────────────────────────────────
+nodes_famSpec_table_paper <- net_famSpec_with_modules_dfs %>%
+  dplyr::select(
+    ipr_acc,
+    id,
+    local_label,
+    prop_gene_with_crossfam_ortholog,
+    median_rri_genes,
+    mad_rri_genes,
+    n_families_domain,
+    value
+  ) %>%
+  dplyr::rename(
+    `IPR accession` = ipr_acc,
+    `Protein domain` = id,
+    `Module` = local_label,
+    `Cross-family orthogroup overlap` = prop_gene_with_crossfam_ortholog,
+    `Median DRRI` = median_rri_genes,
+    `MAD DRRI` = mad_rri_genes,
+    `Plant families (n)` = n_families_domain,
+    `Plant families (%)` = value
+  ) %>%
+  mutate(
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRD",
+      `IPR accession`
+    ) 
+  )  %>%
+  arrange(
+    as.numeric(gsub("MFS", "", Module)),
+    desc(`Cross-family orthogroup overlap`)
+  )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Prepare Edges dataframes
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 2.1) Generalist
+# ─────────────────────────────────────────────────────────────────────────────
+edges_generalist_table_paper <- Generalist_network_dfs$edges %>%
+  dplyr::select(from, to, value) %>%
+  left_join(
+    nodes_generalist_table_paper %>% dplyr::select(`IPR accession`, `Protein domain`),
+    by = c("from" = "Protein domain")
+  ) %>%
+  dplyr::rename(
+    `From IPR accession` = `IPR accession`
+  ) %>%
+  left_join(
+    nodes_generalist_table_paper %>% dplyr::select(`IPR accession`, `Protein domain`),
+    by = c("to" = "Protein domain")
+  ) %>%
+  dplyr::rename(
+    `To IPR accession` = `IPR accession`
+  ) %>%
+  dplyr::select(
+    `From IPR accession`,
+    `From protein domain` = from,
+    `To IPR accession`,
+    `To protein domain` = to,
+    `Plant families (%)` = value
+  ) %>%
+  arrange(
+    desc(as.numeric(`Plant families (%)`)),
+    `From IPR accession`,
+    `To IPR accession`
+  )
+
+# 2.3) Family-specific
+# ─────────────────────────────────────────────────────────────────────────────
+edges_intermediate_table_paper <- Intermediate_network_dfs$edges %>%
+  dplyr::select(from, to, value) %>%
+  left_join(
+    nodes_intermediate_table_paper %>% dplyr::select(`IPR accession`, `Protein domain`),
+    by = c("from" = "Protein domain")
+  ) %>%
+  dplyr::rename(
+    `From IPR accession` = `IPR accession`
+  ) %>%
+  left_join(
+    nodes_intermediate_table_paper %>% dplyr::select(`IPR accession`, `Protein domain`),
+    by = c("to" = "Protein domain")
+  ) %>%
+  dplyr::rename(
+    `To IPR accession` = `IPR accession`
+  ) %>%
+  dplyr::select(
+    `From IPR accession`,
+    `From protein domain` = from,
+    `To IPR accession`,
+    `To protein domain` = to,
+    `Plant families (%)` = value
+  ) %>%
+  arrange(
+    desc(as.numeric(`Plant families (%)`)),
+    `From IPR accession`,
+    `To IPR accession`
+  )
+
+# 2.3) Family-specific
+# ─────────────────────────────────────────────────────────────────────────────
+edges_famSpec_table_paper <- FamSpec_network_dfs$edges %>%
+  dplyr::select(from, to, value) %>%
+  left_join(
+    nodes_famSpec_table_paper %>% dplyr::select(`IPR accession`, `Protein domain`),
+    by = c("from" = "Protein domain")
+  ) %>%
+  dplyr::rename(
+    `From IPR accession` = `IPR accession`
+  ) %>%
+  left_join(
+    nodes_famSpec_table_paper %>% dplyr::select(`IPR accession`, `Protein domain`),
+    by = c("to" = "Protein domain")
+  ) %>%
+  dplyr::rename(
+    `To IPR accession` = `IPR accession`
+  ) %>%
+  dplyr::select(
+    `From IPR accession`,
+    `From protein domain` = from,
+    `To IPR accession`,
+    `To protein domain` = to,
+    `Plant families (%)` = value
+  ) %>%
+  arrange(
+    desc(as.numeric(`Plant families (%)`)),
+    `From IPR accession`,
+    `To IPR accession`
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Boxplot dataframes
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+# 3.1) Generalist
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 3.1.1) Cross-family orthogroup overlap
+df_boxplot_orth_generalist_base <- res_plots_gen$tables$df_orth %>%
+  dplyr::select(
+    local_label,
+    ipr_acc,
+    id,
+    n_species,
+    n_families_domain,
+    prop_gene_with_crossfam_ortholog
+  ) %>%
+  dplyr::rename(
+    `Module` = local_label,
+    `IPR accession` = ipr_acc,
+    `Protein domain` = id,
+    `Species (n)` = n_species,
+    `Plant families (%)` = n_families_domain,
+    `Cross-family orthogroup overlap` = prop_gene_with_crossfam_ortholog,
+  ) %>%
+  mutate(
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRDIDS",
+      `IPR accession`
+    )
+  ) %>%
+  group_by(Module) %>%
+  mutate(
+    `Median Cross-family orthogroup overlap` = median(`Cross-family orthogroup overlap`, na.rm = TRUE),
+    .module_n = n()
+  ) %>%
+  ungroup() %>%
+  arrange(
+    desc(`Median Cross-family orthogroup overlap`),
+    desc(.module_n),
+    desc(`Cross-family orthogroup overlap`),
+    as.numeric(gsub("MG([0-9]+).*", "\\1", Module)),
+  ) %>%
+  dplyr::select(-.module_n)
+
+# 3.1.2) Cross-family orthogroup overlap domain based
+df_boxplot_orth_generalist_domain <- df_boxplot_orth_generalist_base %>%
+  dplyr::select(
+    `IPR accession`,
+    `Protein domain`,
+    `Module`,
+    `Species (n)`,
+    `Plant families (%)`,
+    `Cross-family orthogroup overlap`
+  )
+
+# 3.1.3) Cross-family orthogroup overlap module based
+df_boxplot_orth_generalist_module <- df_boxplot_orth_generalist_base %>%
+  dplyr::select(
+    `Module`,
+    `Median Cross-family orthogroup overlap`
+  ) %>%
+  distinct()
+
+# 3.2.1) DRRI
+df_boxplot_drri_generalist_base <- res_plots_gen$tables$df_rri %>%
+  dplyr::select(
+    local_label,
+    ipr_acc,
+    id,
+    n_species,
+    n_families_domain,
+    median_rri_genes,
+    mad_rri_genes,
+    n_rri_subset,
+    q75_rri
+  ) %>%
+  dplyr::rename(
+    `Module` = local_label,
+    `IPR accession` = ipr_acc,
+    `Protein domain` = id,
+    `Species (n)` = n_species,
+    `Plant families (%)` = n_families_domain,
+    `Median DRRI` = median_rri_genes,
+    `MAD DRRI` = mad_rri_genes,
+    `Representative domains RD (n)` = n_rri_subset,
+    `Median DRRI (RD)` = q75_rri,
+  ) %>%
+  mutate(
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRDIDS",
+      `IPR accession`
+    )
+  ) %>%
+  arrange(
+    match(
+      paste(Module, `Protein domain`),
+      paste(df_boxplot_orth_generalist_base$Module, df_boxplot_orth_generalist_base$`Protein domain`)
+    )
+  )
+
+# 3.2.2) DRRI domain based
+df_boxplot_drri_generalist_domain <- df_boxplot_drri_generalist_base %>%
+  dplyr::select(
+    `IPR accession`,
+    `Protein domain`,
+    `Module`,
+    `Species (n)`,
+    `Plant families (%)`,
+    `Median DRRI`,
+    `MAD DRRI`
+  )
+
+# 3.2.3) DRRI module based
+df_boxplot_drri_generalist_module <- df_boxplot_drri_generalist_base %>%
+  dplyr::select(
+    `Module`,
+    `Representative domains RD (n)`,
+    `Median DRRI (RD)`
+  ) %>%
+  distinct()
+
+
+
+# 3.3) Intermediate
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 3.1.1) Cross-family orthogroup overlap
+df_boxplot_orth_intermediate_base <- res_plots_int$tables$df_orth %>%
+  dplyr::select(
+    local_label,
+    ipr_acc,
+    id,
+    n_species,
+    n_families_domain,
+    prop_gene_with_crossfam_ortholog
+  ) %>%
+  dplyr::rename(
+    `Module` = local_label,
+    `IPR accession` = ipr_acc,
+    `Protein domain` = id,
+    `Species (n)` = n_species,
+    `Plant families (%)` = n_families_domain,
+    `Cross-family orthogroup overlap` = prop_gene_with_crossfam_ortholog,
+  ) %>%
+  mutate(
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRDIDS",
+      `IPR accession`
+    )
+  ) %>%
+  group_by(Module) %>%
+  mutate(
+    `Median Cross-family orthogroup overlap` = median(`Cross-family orthogroup overlap`, na.rm = TRUE),
+    .module_n = n()
+  ) %>%
+  ungroup() %>%
+  arrange(
+    desc(`Median Cross-family orthogroup overlap`),
+    desc(.module_n),
+    desc(`Cross-family orthogroup overlap`),
+    as.numeric(gsub("MI([0-9]+).*", "\\1", Module)),
+  ) %>%
+  dplyr::select(-.module_n)
+
+# 3.1.2) Cross-family orthogroup overlap domain based
+df_boxplot_orth_intermediate_domain <- df_boxplot_orth_intermediate_base %>%
+  dplyr::select(
+    `IPR accession`,
+    `Protein domain`,
+    `Module`,
+    `Species (n)`,
+    `Plant families (%)`,
+    `Cross-family orthogroup overlap`
+  )
+
+# 3.1.3) Cross-family orthogroup overlap module based
+df_boxplot_orth_intermediate_module <- df_boxplot_orth_intermediate_base %>%
+  dplyr::select(
+    `Module`,
+    `Median Cross-family orthogroup overlap`
+  ) %>%
+  distinct()
+
+# 3.2.1) DRRI
+df_boxplot_drri_intermediate_base <- res_plots_gen$tables$df_rri %>%
+  dplyr::select(
+    local_label,
+    ipr_acc,
+    id,
+    n_species,
+    n_families_domain,
+    median_rri_genes,
+    mad_rri_genes,
+    n_rri_subset,
+    q75_rri
+  ) %>%
+  dplyr::rename(
+    `Module` = local_label,
+    `IPR accession` = ipr_acc,
+    `Protein domain` = id,
+    `Species (n)` = n_species,
+    `Plant families (%)` = n_families_domain,
+    `Median DRRI` = median_rri_genes,
+    `MAD DRRI` = mad_rri_genes,
+    `Representative domains RD (n)` = n_rri_subset,
+    `Median DRRI (RD)` = q75_rri,
+  ) %>%
+  mutate(
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRDIDS",
+      `IPR accession`
+    )
+  ) %>%
+  arrange(
+    match(
+      paste(Module, `Protein domain`),
+      paste(df_boxplot_orth_intermediate_base$Module, df_boxplot_orth_intermediate_base$`Protein domain`)
+    )
+  )
+
+# 3.2.2) DRRI domain based
+df_boxplot_drri_intermediate_domain <- df_boxplot_drri_intermediate_base %>%
+  dplyr::select(
+    `IPR accession`,
+    `Protein domain`,
+    `Module`,
+    `Species (n)`,
+    `Plant families (%)`,
+    `Median DRRI`,
+    `MAD DRRI`
+  )
+
+# 3.2.3) DRRI module based
+df_boxplot_drri_intermediate_module <- df_boxplot_drri_intermediate_base %>%
+  dplyr::select(
+    `Module`,
+    `Representative domains RD (n)`,
+    `Median DRRI (RD)`
+  ) %>%
+  distinct()
+
+
+
+# 3.3) Family-Specific
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 3.3.1) Cross-family orthogroup overlap
+df_boxplot_orth_famspec_base <- res_plots_fam$tables$df_orth %>%
+  dplyr::select(
+    local_label,
+    ipr_acc,
+    id,
+    n_species,
+    n_families_domain,
+    prop_gene_with_crossfam_ortholog
+  ) %>%
+  dplyr::rename(
+    `Module` = local_label,
+    `IPR accession` = ipr_acc,
+    `Protein domain` = id,
+    `Species (n)` = n_species,
+    `Plant families (%)` = n_families_domain,
+    `Cross-family orthogroup overlap` = prop_gene_with_crossfam_ortholog,
+  ) %>%
+  mutate(
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRDIDS",
+      `IPR accession`
+    )
+  ) %>%
+  group_by(Module) %>%
+  mutate(
+    `Median Cross-family orthogroup overlap` = median(`Cross-family orthogroup overlap`, na.rm = TRUE),
+    .module_n = n()
+  ) %>%
+  ungroup() %>%
+  arrange(
+    desc(`Median Cross-family orthogroup overlap`),
+    desc(.module_n),
+    desc(`Cross-family orthogroup overlap`),
+    as.numeric(gsub("MFS([0-9]+).*", "\\1", Module)),
+  ) %>%
+  dplyr::select(-.module_n)
+
+# 3.1.2) Cross-family orthogroup overlap domain based
+df_boxplot_orth_famspec_domain <- df_boxplot_orth_famspec_base %>%
+  dplyr::select(
+    `IPR accession`,
+    `Protein domain`,
+    `Module`,
+    `Species (n)`,
+    `Plant families (%)`,
+    `Cross-family orthogroup overlap`
+  )
+
+# 3.3.3) Cross-family orthogroup overlap module based
+df_boxplot_orth_famspec_module <- df_boxplot_orth_famspec_base %>%
+  dplyr::select(
+    `Module`,
+    `Median Cross-family orthogroup overlap`
+  ) %>%
+  distinct()
+
+# 3.3.1) DRRI
+df_boxplot_drri_famspec_base <- res_plots_fam$tables$df_rri %>%
+  dplyr::select(
+    local_label,
+    ipr_acc,
+    id,
+    n_species,
+    n_families_domain,
+    median_rri_genes,
+    mad_rri_genes,
+    n_rri_subset,
+    q75_rri
+  ) %>%
+  dplyr::rename(
+    `Module` = local_label,
+    `IPR accession` = ipr_acc,
+    `Protein domain` = id,
+    `Species (n)` = n_species,
+    `Plant families (%)` = n_families_domain,
+    `Median DRRI` = median_rri_genes,
+    `MAD DRRI` = mad_rri_genes,
+    `Representative domains RD (n)` = n_rri_subset,
+    `Median DRRI (RD)` = q75_rri,
+  ) %>%
+  mutate(
+    `IPR accession` = ifelse(
+      `IPR accession` == "IPRXXXX",
+      "DRRDIDS",
+      `IPR accession`
+    )
+  ) %>%
+  arrange(
+    match(
+      paste(Module, `Protein domain`),
+      paste(df_boxplot_orth_famspec_base$Module, df_boxplot_orth_famspec_base$`Protein domain`)
+    )
+  )
+
+# 3.2.2) DRRI domain based
+df_boxplot_drri_famspec_domain <- df_boxplot_drri_famspec_base %>%
+  dplyr::select(
+    `IPR accession`,
+    `Protein domain`,
+    `Module`,
+    `Species (n)`,
+    `Plant families (%)`,
+    `Median DRRI`,
+    `MAD DRRI`
+  )
+
+# 3.2.3) DRRI module based
+df_boxplot_drri_famspec_module <- df_boxplot_drri_famspec_base %>%
+  dplyr::select(
+    `Module`,
+    `Representative domains RD (n)`,
+    `Median DRRI (RD)`
+  ) %>%
+  distinct()
+
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Save dataframes
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 4.1) Networks
+# ─────────────────────────────────────────────────────────────────────────────
+write_xlsx(nodes_famSpec_table_paper, path = paste0(paper_out_dir, "/11-FamSpec_network_nodes.xlsx"))
+write_xlsx(edges_famSpec_table_paper, path = paste0(paper_out_dir, "/11-FamSpec_network_edges.xlsx"))
+write_xlsx(nodes_generalist_table_paper, path = paste0(paper_out_dir, "/12-Generalist_network_nodes.xlsx"))
+write_xlsx(edges_generalist_table_paper, path = paste0(paper_out_dir, "/12-Generalist_network_edges.xlsx"))
+write_xlsx(nodes_intermediate_table_paper, path = paste0(paper_out_dir, "/13-Intermediate_network_nodes.xlsx"))
+write_xlsx(edges_intermediate_table_paper, path = paste0(paper_out_dir, "/13-Intermediate_network_edges.xlsx"))
+
+# 4.2) Boxplots
+# ─────────────────────────────────────────────────────────────────────────────
+write_xlsx(df_boxplot_orth_famspec_domain, path = paste0(paper_out_dir, "/14-FamSpec_boxplot_orthology_domains.xlsx"))
+write_xlsx(df_boxplot_orth_famspec_module, path = paste0(paper_out_dir, "/14-FamSpec_boxplot_orthology_modules.xlsx"))
+write_xlsx(df_boxplot_drri_famspec_domain, path = paste0(paper_out_dir, "/14-FamSpec_boxplot_DRRI_domains.xlsx"))
+write_xlsx(df_boxplot_drri_famspec_module, path = paste0(paper_out_dir, "/14-FamSpec_boxplot_DRRI_modules.xlsx"))
+write_xlsx(df_boxplot_orth_generalist_domain, path = paste0(paper_out_dir, "/15-Generalist_boxplot_orthology_domains.xlsx"))
+write_xlsx(df_boxplot_orth_generalist_module, path = paste0(paper_out_dir, "/15-Generalist_boxplot_orthology_modules.xlsx"))
+write_xlsx(df_boxplot_drri_generalist_domain, path = paste0(paper_out_dir, "/15-Generalist_boxplot_DRRI_domains.xlsx"))
+write_xlsx(df_boxplot_drri_generalist_module, path = paste0(paper_out_dir, "/15-Generalist_boxplot_DRRI_modules.xlsx"))
+write_xlsx(df_boxplot_orth_intermediate_domain, path = paste0(paper_out_dir, "/16-Intermediate_boxplot_orthology_domains.xlsx"))
+write_xlsx(df_boxplot_orth_intermediate_module, path = paste0(paper_out_dir, "/16-Intermediate_boxplot_orthology_modules.xlsx"))
+write_xlsx(df_boxplot_drri_intermediate_domain, path = paste0(paper_out_dir, "/16-Intermediate_boxplot_DRRI_domains.xlsx"))
+write_xlsx(df_boxplot_drri_intermediate_module, path = paste0(paper_out_dir, "/16-Intermediate_boxplot_DRRI_modules.xlsx"))
+
+```
