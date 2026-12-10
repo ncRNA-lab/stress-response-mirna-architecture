@@ -1,0 +1,738 @@
+---
+title: "Stability of miRNA family classification across stress-event selection and differential expression criteria"
+author: "antoglz"
+date: "2026-11-23"
+output: html_document
+---
+
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load required libraries (suppressing startup messages)
+suppressPackageStartupMessages({
+  library(here)
+  library(tidyverse)
+  library(networkD3)
+  library(htmlwidgets)
+})
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Import centralized configuration
+source(here::here("02-Scripts", "R", "00-Config_supporting_analyses.R"))
+source(here::here("02-Scripts", "R", "03-Functions_supporting_analyses.R"))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Analysis parameters
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define event selection thresholds
+min_families_thresholds <- c(5, 10, 20)
+
+# Matrices
+stress_classification_levels <- c("treatment", "SIA_classification")
+
+# Define the color palette for the three generality classes
+# (General, Intermediate, Specific)
+colors_v <- c("#af82e0", "#e082b5", "#56b5bc")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Create the output directory
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define output directories
+output_dirs <- c(
+  supporting_output_dir,
+  odir_classification,
+  odir_classification_tables,
+  odir_classification_figures
+)
+
+# Create output directories if necessary
+invisible(
+  lapply(
+    output_dirs,
+    dir.create,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+)
+
+# Verify that all output directories exist
+missing_output_dirs <- output_dirs[!dir.exists(output_dirs)]
+
+if (length(missing_output_dirs) > 0L) {
+  stop(
+    "Unable to create supporting analysis output directories:\n",
+    paste(missing_output_dirs, collapse = "\n"),
+    call. = FALSE
+  )
+}
+
+```
+
+
+# 2. miRNA family classification across analysis scenarios
+
+```{r mirna-classification-scenarios}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) miRNA family classification across analysis scenarios
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Initialize list to store classification results
+classification_results <- list()
+
+# Iterate over analyses
+for (analysis_name in names(analyses)) {
+
+  # Get paths for the current analysis
+  paths <- analyses[[analysis_name]]
+  
+  # Iterate over thresholds
+  for (min_fam_thr in min_families_thresholds) {
+    
+    # Create a metadata dataframe for stress events meeting
+    # the current minimum number of DE miRNA families
+    info_table_summary <- create_info_table_summary(
+      pre_abs_table_path = paths$pre_abs_table_path,
+      ids_path           = paths$ids_path,
+      species_name_path  = species_name_path,     # Common path
+      stresses_name_path = stresses_name_path,    # Common path
+      min_families       = min_fam_thr,
+      output_dir         = NULL
+    )
+    
+    # ─────────────────────────────────────────────────────────────────────────────
+    # 2) Build the binary matriz (1/0)
+    # ─────────────────────────────────────────────────────────────────────────────
+    
+    # Create a filtered binary matrix (miRNAs x Stress events)
+    binary_matrix <- generate_binary_matrix(
+      pre_abs_table_path = paths$pre_abs_table_path, 
+      min_families = min_fam_thr
+    )
+    
+    # Iterate over stress classification levels (treatment or SIA_classification)
+    for (stress_cat in stress_classification_levels) {
+    
+      # ───────────────────────────────────────────────────────────────────────────
+      # 3) Select the binary matrix according to the stress classification level
+      # ───────────────────────────────────────────────────────────────────────────
+    
+      # Check whether stress events should be grouped into general categories
+      if (stress_cat == "SIA_classification") {
+    
+        # Generate a new binary matrix by grouping individual treatments according
+        # to their general stress classification defined in the metadata table.
+        # Events belonging to the same species and stress category are merged.
+        binary_matrix_general_stress <- .general_stress_matrix(
+          binary_matrix,
+          info_table_summary
+        )
+    
+        # Extract the resulting binary matrix from the function output
+        current_binary_matrix <- binary_matrix_general_stress$matrix
+    
+      } else {
+    
+        # Keep the original binary matrix when using specific treatment identifiers.
+        # Each column retains its original species and treatment information.
+        current_binary_matrix <- binary_matrix
+    
+      }
+    
+      # ───────────────────────────────────────────────────────────────────────────
+      # 4) Run miRNA family classification
+      # ───────────────────────────────────────────────────────────────────────────
+    
+      # Classify miRNA families according to their representation across species
+      # and stress conditions using the selected binary matrix.
+      # Classification is based on hierarchical clustering of the species and
+      # stress representation proportions.
+      miRNA_class_list <- miRNAs_classification(
+        pre_abs_table  = current_binary_matrix,
+        save_table_dir = NULL,
+        save_plot_dir  = NULL,
+        col            = colors_v,
+        clustering     = TRUE
+      )
+    
+      # ───────────────────────────────────────────────────────────────────────────
+      # 5) Store classification results
+      # ───────────────────────────────────────────────────────────────────────────
+    
+      # Store the resulting classification table in a nested list organized by:
+      # - Analysis type (original or modified)
+      # - Minimum number of DE miRNA families (5, 10 or 20)
+      # - Stress classification level (treatment or SIA_classification)
+      classification_results[[analysis_name]][[as.character(min_fam_thr)]][[stress_cat]] <-
+        miRNA_class_list$table
+    
+    }
+  }
+}
+
+```
+
+
+## 3. Effect of stress-event selection thresholds on miRNA family classification
+
+```{r classification-stability-thresholds}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Define scenarios and extract classification tables
+# ─────────────────────────────────────────────────────────────────────────────
+
+scenario_names <- c(
+  "Original | 5",
+  "Original | 10",
+  "Original | 20"
+)
+
+threshold_values <- c("5", "10", "20")
+
+ranking_list <- lapply(seq_along(threshold_values), function(i) {
+
+  df <- classification_results[["original"]][[threshold_values[i]]][["treatment"]]
+
+  df %>%
+    select(miRNAs, Classification, Per) %>%
+    mutate(
+      Classification = recode(
+        as.character(Classification),
+        "Intermediate1" = "Intermediate",
+        "Intermediate2" = "Specific",
+        "Specialist" = "Specific"
+      ),
+      Scenario = scenario_names[i]
+    ) %>%
+    arrange(desc(Per), miRNAs) %>%
+    mutate(Rank = row_number()) %>%
+    select(miRNAs, Scenario, Rank, Classification, Per)
+})
+
+ranking_df <- bind_rows(ranking_list) %>%
+  mutate(
+    Scenario = factor(Scenario, levels = scenario_names)
+  )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Select miRNAs for the Sankey plot
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Include all miRNAs classified as General or Intermediate
+# in at least one scenario.
+selected_general_intermediate <- ranking_df %>%
+  filter(Classification %in% c("General", "Intermediate")) %>%
+  pull(miRNAs) %>%
+  unique()
+
+# Include miRNAs that change classification and are classified
+# as Specific in at least one scenario.
+selected_changes <- ranking_df %>%
+  group_by(miRNAs) %>%
+  filter(
+    n_distinct(Classification) > 1,
+    "Specific" %in% Classification
+  ) %>%
+  ungroup() %>%
+  pull(miRNAs) %>%
+  unique()
+
+# Complete the Specific selection up to at least 10 families,
+# prioritizing the best original ranking positions.
+n_remaining <- max(0, 10 - length(selected_changes))
+
+selected_specific_extra <- ranking_df %>%
+  filter(
+    Classification == "Specific",
+    !miRNAs %in% selected_changes
+  ) %>%
+  group_by(miRNAs) %>%
+  summarise(
+    Best_rank = min(Rank),
+    .groups = "drop"
+  ) %>%
+  arrange(Best_rank, miRNAs) %>%
+  slice_head(n = n_remaining) %>%
+  pull(miRNAs)
+
+selected_specific <- unique(c(
+  selected_changes,
+  selected_specific_extra
+))
+
+selected_miRNAs <- unique(c(
+  selected_general_intermediate,
+  selected_specific
+))
+
+ranking_selected <- ranking_df %>%
+  filter(miRNAs %in% selected_miRNAs) %>%
+  arrange(Scenario, Rank)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Create one node per miRNA and scenario
+# ─────────────────────────────────────────────────────────────────────────────
+
+nodes_original_thresholds <- ranking_selected %>%
+  arrange(Scenario, Rank) %>%
+  mutate(
+    node_id = row_number() - 1L,
+    name = miRNAs,
+    group = Classification
+  )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Connect identical miRNAs between consecutive scenarios
+# ─────────────────────────────────────────────────────────────────────────────
+
+links_original_thresholds <- bind_rows(
+  lapply(seq_len(length(scenario_names) - 1), function(i) {
+
+    source_nodes <- nodes_original_thresholds %>%
+      filter(Scenario == scenario_names[i]) %>%
+      select(
+        miRNAs,
+        source = node_id,
+        source_group = group
+      )
+
+    target_nodes <- nodes_original_thresholds %>%
+      filter(Scenario == scenario_names[i + 1]) %>%
+      select(
+        miRNAs,
+        target = node_id
+      )
+
+    inner_join(source_nodes, target_nodes, by = "miRNAs") %>%
+      mutate(
+        value = 1,
+        group = source_group
+      ) %>%
+      select(source, target, value, group)
+  })
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Define colors
+# ─────────────────────────────────────────────────────────────────────────────
+
+colourScale <- JS(
+  'd3.scaleOrdinal()
+    .domain(["General", "Intermediate", "Specific"])
+    .range(["#AF82E0", "#E082B5", "#56B5BC"])'
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Generate Sankey
+# ─────────────────────────────────────────────────────────────────────────────
+
+sankey_original_thresholds <- sankeyNetwork(
+  Links = links_original_thresholds,
+  Nodes = nodes_original_thresholds,
+  Source = "source",
+  Target = "target",
+  Value = "value",
+  NodeID = "name",
+  NodeGroup = "group",
+  LinkGroup = "group",
+  colourScale = colourScale,
+  fontSize = 11,
+  nodeWidth = 20,
+  nodePadding = 5,
+  iterations = 0,
+  sinksRight = FALSE,
+  width = 1400,
+  height = max(
+    900,
+    max(as.integer(table(nodes_original_thresholds$Scenario))) * 18
+  ),
+  margin = list(
+    top = 30,
+    right = 140,
+    bottom = 30,
+    left = 140
+  )
+)
+
+# Display the Sankey
+sankey_original_thresholds
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7) Save as an interactive HTML file
+# ─────────────────────────────────────────────────────────────────────────────
+
+htmlwidgets::saveWidget(
+  sankey_original_thresholds,
+  file = file.path(
+    odir_classification_figures,
+    "sankey_classification_event_selection_thresholds.html"
+  ),
+  selfcontained = TRUE
+)
+
+```
+
+
+## 4. Effect of differential expression criteria on miRNA family classification
+
+```{r classification-stability-de-criteria}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Define scenarios and extract classification tables
+# ─────────────────────────────────────────────────────────────────────────────
+ 
+scenario_names <- c(
+  "Original | 10",
+  "Modified | 10"
+)
+
+analysis_names <- c("original", "modified")
+
+ranking_list <- lapply(seq_along(analysis_names), function(i) {
+
+  df <- classification_results[[analysis_names[i]]][["10"]][["treatment"]]
+
+  df %>%
+    select(miRNAs, Classification, Per) %>%
+    mutate(
+      Classification = recode(
+        as.character(Classification),
+        "Intermediate1" = "Intermediate",
+        "Intermediate2" = "Specific",
+        "Specialist" = "Specific"
+      ),
+      Scenario = scenario_names[i]
+    ) %>%
+    arrange(desc(Per), miRNAs) %>%
+    mutate(Rank = row_number()) %>%
+    select(miRNAs, Scenario, Rank, Classification, Per)
+})
+
+ranking_df <- bind_rows(ranking_list) %>%
+  mutate(
+    Scenario = factor(Scenario, levels = scenario_names)
+  )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Select miRNAs for the Sankey plot
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Include all miRNAs classified as General or Intermediate
+# in either analysis.
+selected_general_intermediate <- ranking_df %>%
+  filter(Classification %in% c("General", "Intermediate")) %>%
+  pull(miRNAs) %>%
+  unique()
+
+# Include miRNAs changing between Specific and other classifications.
+selected_changes <- ranking_df %>%
+  group_by(miRNAs) %>%
+  filter(
+    n_distinct(Classification) > 1,
+    "Specific" %in% Classification
+  ) %>%
+  ungroup() %>%
+  pull(miRNAs) %>%
+  unique()
+
+# Complete with the best-ranked Specific miRNAs up to 10.
+n_remaining <- max(0, 10 - length(selected_changes))
+
+selected_specific_extra <- ranking_df %>%
+  filter(
+    Classification == "Specific",
+    !miRNAs %in% selected_changes
+  ) %>%
+  group_by(miRNAs) %>%
+  summarise(
+    Best_rank = min(Rank),
+    .groups = "drop"
+  ) %>%
+  arrange(Best_rank, miRNAs) %>%
+  slice_head(n = n_remaining) %>%
+  pull(miRNAs)
+
+selected_specific <- unique(c(
+  selected_changes,
+  selected_specific_extra
+))
+
+selected_miRNAs <- unique(c(
+  selected_general_intermediate,
+  selected_specific
+))
+
+ranking_selected <- ranking_df %>%
+  filter(miRNAs %in% selected_miRNAs) %>%
+  arrange(Scenario, Rank)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Create nodes preserving original rankings
+# ─────────────────────────────────────────────────────────────────────────────
+
+nodes_original_vs_modified <- ranking_selected %>%
+  arrange(Scenario, Rank) %>%
+  mutate(
+    node_id = row_number() - 1L,
+    name = miRNAs,
+    group = Classification
+  )
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Connect identical miRNAs between analyses
+# ─────────────────────────────────────────────────────────────────────────────
+
+source_nodes <- nodes_original_vs_modified %>%
+  filter(Scenario == "Original | 10") %>%
+  select(
+    miRNAs,
+    source = node_id,
+    source_group = group
+  )
+
+target_nodes <- nodes_original_vs_modified %>%
+  filter(Scenario == "Modified | 10") %>%
+  select(
+    miRNAs,
+    target = node_id
+  )
+
+links_original_vs_modified <- inner_join(
+  source_nodes,
+  target_nodes,
+  by = "miRNAs"
+) %>%
+  mutate(
+    value = 1,
+    group = source_group
+  ) %>%
+  select(source, target, value, group)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Define colors
+# ─────────────────────────────────────────────────────────────────────────────
+
+colourScale <- JS(
+  'd3.scaleOrdinal()
+    .domain(["General", "Intermediate", "Specific"])
+    .range(["#AF82E0", "#E082B5", "#56B5BC"])'
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Generate Sankey
+# ─────────────────────────────────────────────────────────────────────────────
+
+sankey_original_vs_modified <- sankeyNetwork(
+  Links = links_original_vs_modified,
+  Nodes = nodes_original_vs_modified,
+  Source = "source",
+  Target = "target",
+  Value = "value",
+  NodeID = "name",
+  NodeGroup = "group",
+  LinkGroup = "group",
+  colourScale = colourScale,
+  fontSize = 11,
+  nodeWidth = 20,
+  nodePadding = 5,
+  iterations = 0,
+  sinksRight = FALSE,
+  width = 1400,
+  height = max(
+    900,
+    max(as.integer(table(nodes_original_vs_modified$Scenario))) * 18
+  ),
+  margin = list(
+    top = 30,
+    right = 140,
+    bottom = 30,
+    left = 140
+  )
+)
+
+# Display the Sankey
+sankey_original_vs_modified
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7) Save as an interactive HTML file
+# ─────────────────────────────────────────────────────────────────────────────
+
+htmlwidgets::saveWidget(
+  sankey_original_vs_modified,
+  file = file.path(
+    odir_classification_figures,
+    "sankey_classification_de_criteria.html"
+  ),
+  selfcontained = TRUE
+)
+
+```
+
+
+# 5. Data export for manuscript preparation
+
+```{r classification-stability-tables-export}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare Table 1: Classification across event-selection thresholds
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Extract all miRNA families from the original analysis at thresholds 5, 10 and 20
+thresholds_table <- bind_rows(
+  lapply(c("5", "10", "20"), function(thr) {
+
+    classification_results[["original"]][[thr]][["treatment"]] %>%
+      select(miRNAs, Classification, Per) %>%
+      mutate(
+        Classification = recode(
+          as.character(Classification),
+          "Intermediate1" = "Intermediate",
+          "Intermediate2" = "Specific",
+          "Specialist" = "Specific"
+        )
+      ) %>%
+      arrange(desc(Per), miRNAs) %>%
+      mutate(
+        Rank = row_number(),
+        Threshold = thr
+      )
+  })
+) %>%
+  pivot_wider(
+    id_cols = miRNAs,
+    names_from = Threshold,
+    values_from = c(Classification, Rank, Per),
+    names_glue = "{.value}_{Threshold}"
+  ) %>%
+  select(
+    miRNAs,
+    Classification_5, Rank_5, Per_5,
+    Classification_10, Rank_10, Per_10,
+    Classification_20, Rank_20, Per_20
+  ) %>%
+  rename(
+    `miRNA family` = miRNAs,
+    `Class (min 5 DE families)` = Classification_5,
+    `Rank (min 5 DE families)` = Rank_5,
+    `Relative rank (%) (min 5 DE families)` = Per_5,
+    `Class (min 10 DE families)` = Classification_10,
+    `Rank (min 10 DE families)` = Rank_10,
+    `Relative rank (%) (min 10 DE families)` = Per_10,
+    `Class (min 20 DE families)` = Classification_20,
+    `Rank (min 20 DE families)` = Rank_20,
+    `Relative rank (%) (min 20 DE families)` = Per_20
+  ) %>%
+  # Order families according to the original threshold-10 ranking
+  arrange(
+    is.na(`Rank (min 10 DE families)`),
+    `Rank (min 10 DE families)`,
+    `miRNA family`
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Prepare Table 2: Classification across differential expression criteria
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Extract all miRNA families from original and modified analyses at threshold 10
+de_criteria_table <- bind_rows(
+  lapply(c("original", "modified"), function(analysis_name) {
+
+    classification_results[[analysis_name]][["10"]][["treatment"]] %>%
+      select(miRNAs, Classification, Per) %>%
+      mutate(
+        Classification = recode(
+          as.character(Classification),
+          "Intermediate1" = "Intermediate",
+          "Intermediate2" = "Specific",
+          "Specialist" = "Specific"
+        )
+      ) %>%
+      arrange(desc(Per), miRNAs) %>%
+      mutate(
+        Rank = row_number(),
+        Analysis = analysis_name
+      )
+  })
+) %>%
+  pivot_wider(
+    id_cols = miRNAs,
+    names_from = Analysis,
+    values_from = c(Classification, Rank, Per),
+    names_glue = "{.value}_{Analysis}"
+  ) %>%
+  select(
+    miRNAs,
+    Classification_original, Rank_original, Per_original,
+    Classification_modified, Rank_modified, Per_modified
+  ) %>%
+  rename(
+    `miRNA family` = miRNAs,
+    `Original class` = Classification_original,
+    `Original rank` = Rank_original,
+    `Original relative rank (%)` = Per_original,
+    `Modified class` = Classification_modified,
+    `Modified rank` = Rank_modified,
+    `Modified relative rank (%)` = Per_modified
+  ) %>%
+  # Order families according to the original analysis ranking
+  arrange(
+    is.na(`Original rank`),
+    `Original rank`,
+    `miRNA family`
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Prepare tables for Excel export
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Replace missing values with "NA" for Excel export
+# Convert all columns to character to preserve the NA labels
+thresholds_table_export <- thresholds_table %>%
+  mutate(across(everything(), as.character)) %>%
+  mutate(across(everything(), ~replace_na(.x, "NA")))
+
+de_criteria_table_export <- de_criteria_table %>%
+  mutate(across(everything(), as.character)) %>%
+  mutate(across(everything(), ~replace_na(.x, "NA")))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Save supplementary tables to separate Excel files
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Export Table 1: Event-selection thresholds
+writexl::write_xlsx(
+  thresholds_table_export,
+  path = file.path(
+    odir_classification_tables,
+    "01-miRNA_classification_event_selection_thresholds.xlsx"
+  )
+)
+
+# Export Table 2: Differential expression criteria
+writexl::write_xlsx(
+  de_criteria_table_export,
+  path = file.path(
+    odir_classification_tables,
+    "02-miRNA_classification_de_criteria.xlsx"
+  )
+)
+
+```

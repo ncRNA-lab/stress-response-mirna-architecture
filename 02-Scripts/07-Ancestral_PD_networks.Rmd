@@ -129,6 +129,7 @@ build_mirna_fasta(chlamy_sr_mirna_list,
 
 ```
 
+
 # 4. Prepare Orthology-pairs for Bryophyta and Chlamydomonas
 
 ```{r}
@@ -526,6 +527,7 @@ ggsave(paste0(odir_plots_chlam, "/04-Chlamydomonas_FamilySpecific_RRI_Boxplot.pd
 
 ```
 
+
 # 7. Networks integration
 
 ```{r}
@@ -650,6 +652,7 @@ ggsave(paste0(odir_plots_integrated, "/01-Integration_FamilySpecific_Orthology_B
 ggsave(paste0(odir_plots_integrated, "/02-Integration_FamilySpecific_RRI_Boxplot.pdf"),
        plot = plot_rri_global_modules, width = 18, height = 4, units = "in", dpi = 300)
 ```
+
 
 # 9. Data export for manuscript preparation
 
@@ -1191,29 +1194,28 @@ dumbell_drri_paper <- dumbell_median_rri_q75_df %>%
 
 # 4.1) Networks
 # ─────────────────────────────────────────────────────────────────────────────
-write_xlsx(nodes_bryo_table_paper, path = paste0(paper_out_dir, "/17-FamSpec_Bryophyta_network_nodes.xlsx"))
-write_xlsx(edges_bryo_table_paper, path = paste0(paper_out_dir, "/17-FamSpec_Bryophyta_network_edges.xlsx"))
-write_xlsx(nodes_chlam_table_paper, path = paste0(paper_out_dir, "/18-FamSpec_Chlorophyta_network_nodes.xlsx"))
-write_xlsx(edges_chlam_table_paper, path = paste0(paper_out_dir, "/18-FamSpec_Chlorophyta_network_edges.xlsx"))
-write_xlsx(nodes_integrated_table_paper, path = paste0(paper_out_dir, "/19-Clades_network_integration_nodes.xlsx"))
-write_xlsx(edges_integrated_table_paper, path = paste0(paper_out_dir, "/19-Clades_network_integration_edges.xlsx"))
+write_xlsx(nodes_bryo_table_paper, path = paste0(paper_out_dir, "/20-FamSpec_Bryophyta_network_nodes.xlsx"))
+write_xlsx(edges_bryo_table_paper, path = paste0(paper_out_dir, "/20-FamSpec_Bryophyta_network_edges.xlsx"))
+write_xlsx(nodes_chlam_table_paper, path = paste0(paper_out_dir, "/21-FamSpec_Chlorophyta_network_nodes.xlsx"))
+write_xlsx(edges_chlam_table_paper, path = paste0(paper_out_dir, "/21-FamSpec_Chlorophyta_network_edges.xlsx"))
+write_xlsx(nodes_integrated_table_paper, path = paste0(paper_out_dir, "/22-Clades_network_integration_nodes.xlsx"))
+write_xlsx(edges_integrated_table_paper, path = paste0(paper_out_dir, "/22-Clades_network_integration_edges.xlsx"))
 
 # 4.2) Boxplots
 # ─────────────────────────────────────────────────────────────────────────────
-write_xlsx(df_boxplot_orth_bryo_domain, path = paste0(paper_out_dir, "/20-FamSpec_Bryophyta_boxplot_orthology_domains.xlsx"))
-write_xlsx(df_boxplot_orth_bryo_module, path = paste0(paper_out_dir, "/20-FamSpec_Bryophyta_boxplot_orthology_modules.xlsx"))
-write_xlsx(df_boxplot_drri_bryo_domain, path = paste0(paper_out_dir, "/20-FamSpec_Bryophyta_boxplot_DRRI_domains.xlsx"))
-write_xlsx(df_boxplot_drri_bryo_module, path = paste0(paper_out_dir, "/20-FamSpec_Bryophyta_boxplot_DRRI_modules.xlsx"))
-write_xlsx(df_boxplot_orth_chlam_domain, path = paste0(paper_out_dir, "/21-FamSpec_Chlorophyta_boxplot_orthology_domains.xlsx"))
-write_xlsx(df_boxplot_orth_chlam_module, path = paste0(paper_out_dir, "/21-FamSpec_Chlorophyta_boxplot_orthology_modules.xlsx"))
-write_xlsx(df_boxplot_drri_chlam_domain, path = paste0(paper_out_dir, "/21-FamSpec_Chlorophyta_boxplot_DRRI_domains.xlsx"))
-write_xlsx(df_boxplot_drri_chlam_module, path = paste0(paper_out_dir, "/21-FamSpec_Chlorophyta_boxplot_DRRI_modules.xlsx"))
-write_xlsx(dumbell_orth_paper, path = paste0(paper_out_dir, "/22-FamSpec_Network_integration_Dumbbell_orthology.xlsx"))
-write_xlsx(dumbell_drri_paper, path = paste0(paper_out_dir, "/22-FamSpec_Network_integration_Dumbbell_DRRI.xlsx"))
+write_xlsx(df_boxplot_orth_bryo_domain, path = paste0(paper_out_dir, "/23-FamSpec_Bryophyta_boxplot_orthology_domains.xlsx"))
+write_xlsx(df_boxplot_orth_bryo_module, path = paste0(paper_out_dir, "/23-FamSpec_Bryophyta_boxplot_orthology_modules.xlsx"))
+write_xlsx(df_boxplot_drri_bryo_domain, path = paste0(paper_out_dir, "/23-FamSpec_Bryophyta_boxplot_DRRI_domains.xlsx"))
+write_xlsx(df_boxplot_drri_bryo_module, path = paste0(paper_out_dir, "/23-FamSpec_Bryophyta_boxplot_DRRI_modules.xlsx"))
+write_xlsx(df_boxplot_orth_chlam_domain, path = paste0(paper_out_dir, "/24-FamSpec_Chlorophyta_boxplot_orthology_domains.xlsx"))
+write_xlsx(df_boxplot_orth_chlam_module, path = paste0(paper_out_dir, "/24-FamSpec_Chlorophyta_boxplot_orthology_modules.xlsx"))
+write_xlsx(df_boxplot_drri_chlam_domain, path = paste0(paper_out_dir, "/24-FamSpec_Chlorophyta_boxplot_DRRI_domains.xlsx"))
+write_xlsx(df_boxplot_drri_chlam_module, path = paste0(paper_out_dir, "/24-FamSpec_Chlorophyta_boxplot_DRRI_modules.xlsx"))
+write_xlsx(dumbell_orth_paper, path = paste0(paper_out_dir, "/25-FamSpec_Network_integration_Dumbbell_orthology.xlsx"))
+write_xlsx(dumbell_drri_paper, path = paste0(paper_out_dir, "/25-FamSpec_Network_integration_Dumbbell_DRRI.xlsx"))
 
 
 ```
-
 
 
 ## BONUS: Analysis of Brypophyta conserverd miRNA targets
@@ -1291,7 +1293,6 @@ build_mirna_fasta_mpo(
 ```
 
 
-
 # Create pep FASTA file of Bryophyta conserved miRNA targets (Input for InterProScan)
 
 ```{r}
@@ -1311,6 +1312,7 @@ extract_target_protein_sequences(
   output_fasta_path  = "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/02-Input/06-Ancestral_species_data/02-Physcomitrium_patens/11-InterProScan/02-Bryophyta_conserved/01-Fasta_protein_input/Physcomitrium_patens_conserved_targets.fa"
 )
 ```
+
 
 
 # Post-InterProScan
@@ -1526,8 +1528,6 @@ orth_pairs_conserved_bryo_and_trach_generalist_with_fam <-
   dplyr::mutate(same_family = Family_focal == Family_ortholog)
 
 ```
-
-
 
 
 # Build the PD co-occurrence networks for Bryophyta and Chlamydomonas

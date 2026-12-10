@@ -36,7 +36,7 @@ source(here("R", "05-Functions_PD.R"))
 ```
 
 
-# 1. Data Loading
+# 2. Data Loading
 
 ```{r}
 
@@ -87,7 +87,7 @@ psRNAtarget_protein_tracheophyta_df <- readRDS(file.path(checkpoint_orthology_di
 ```
 
 
-# Create input files for InterProScan
+# 3. Create input files for InterProScan
 
 ```{r}
 
@@ -186,7 +186,8 @@ if (!all(file.exists(fasta_files))) {
 
 ```
 
-# 2. Data Integration and Master Table Construction
+
+# 4. Data Integration and Master Table Construction
 
 ```{r}
 
@@ -231,7 +232,7 @@ cdna_pep_psRNATarget_go_interproscan_famSpec_df <- build_master_table_all_source
 ```
 
 
-# 3. Prepare dataframes for biotic-only and abiotic-only
+# 5. Prepare dataframes for biotic-only and abiotic-only
 
 ```{r}
 
@@ -344,7 +345,7 @@ cdna_pep_psRNATarget_go_interproscan_famSpec_biotic_df <- cdna_pep_psRNATarget_g
 ```
 
 
-# 4. Run Protein domain RRI analysis
+# 6. Run Protein domain RRI analysis
 
 ```{r}
 
@@ -396,7 +397,7 @@ df_importance_domains_intermediate <- res_intermediate$df_importance_domains
 df_importance_domains_famspec <- res_famspec$df_importance_domains
 ```
 
-# 5. Protein Domain Enrichment Analysis
+# 7. Protein Domain Enrichment Analysis
 
 ```{r}
 
@@ -459,7 +460,7 @@ prot_domain_enrichment_abiotic <- run_domain_enrichment_per_species(
 ```
 
 
-# 6. Checkpoint. Save objects
+# 8. Checkpoint. Save objects
 
 ```{r}
 
@@ -482,14 +483,166 @@ saveRDS(prot_domain_enrichment_all$enriched_one_vs_rest, file = file.path(checkp
 
 ```
 
-# 7. Data export for manuscript preparation
+
+# 9. Data export for manuscript preparation
 
 ```{r}
+
 # ─────────────────────────────────────────────────────────────────────────────
-# 1) Build Protein domain dataframes
+# 1) Build species-level miRNA–target domain association dataframes for high-DRRI domains
 # ─────────────────────────────────────────────────────────────────────────────
 
+# Define the median DRRI threshold for all miRNA groups
+median_drri_threshold <- 0.5
+
 # 1.1) FamSpec
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Select protein domains with a median DRRI above the defined threshold
+high_drri_domains_famspec_df <- res_famspec$df_importance_domains %>%
+  filter(median_rri_genes > median_drri_threshold) %>%
+  distinct(ipr_acc)
+
+# Extract unique miRNA–gene–domain associations per species from Pfam annotations
+species_mirna_gene_domain_famspec_df <- cdna_pep_psRNATarget_go_interproscan_famSpec_df %>%
+  filter(db == "Pfam") %>%
+  distinct(Species, psRNATarget_miRNA, cdna_gene, ipr_acc, ipr_desc) %>%
+  filter(ipr_acc != "-", ipr_desc != "-") %>%
+    dplyr::mutate(
+      ipr_desc = ifelse(
+        grepl("^Disease resistance", ipr_desc),
+        "Disease resistance related domains",
+        ipr_desc
+      ),
+      ipr_acc = ifelse(
+        grepl("^Disease resistance", ipr_desc),
+        "IPRXXXX",
+        ipr_acc
+      )
+    )
+
+# Extract unique miRNA–domain associations per species for high-DRRI domains
+species_mirna_high_drri_domain_famspec_df <- species_mirna_gene_domain_famspec_df %>%
+  semi_join(high_drri_domains_famspec_df, by = "ipr_acc") %>%
+  distinct(Species, psRNATarget_miRNA, ipr_acc, ipr_desc) %>%
+  arrange(Species, psRNATarget_miRNA, ipr_desc)
+
+# Format the final species-level miRNA–domain association table
+df_mirna_high_drri_domains_famspec <- species_mirna_high_drri_domain_famspec_df %>%
+  dplyr::rename(
+    "miRNA" = psRNATarget_miRNA,
+    "InterPro accession" = ipr_acc,
+    "Domain description" = ipr_desc
+  ) %>%
+  mutate(
+    `InterPro accession` = ifelse(
+      `InterPro accession` == "IPRXXXX",
+      "DRRD",
+      `InterPro accession`
+    ) 
+  )
+
+# 1.2) Generalist
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Select protein domains with a median DRRI above the defined threshold
+high_drri_domains_generalist_df <- res_generalist$df_importance_domains %>%
+  filter(median_rri_genes > median_drri_threshold) %>%
+  distinct(ipr_acc)
+
+# Extract unique miRNA–gene–domain associations per species from Pfam annotations
+species_mirna_gene_domain_generalist_df <- cdna_pep_psRNATarget_go_interproscan_Generalist_df %>%
+  filter(db == "Pfam") %>%
+  distinct(Species, psRNATarget_miRNA, cdna_gene, ipr_acc, ipr_desc) %>%
+  filter(ipr_acc != "-", ipr_desc != "-") %>%
+    dplyr::mutate(
+      ipr_desc = ifelse(
+        grepl("^Disease resistance", ipr_desc),
+        "Disease resistance related domains",
+        ipr_desc
+      ),
+      ipr_acc = ifelse(
+        grepl("^Disease resistance", ipr_desc),
+        "IPRXXXX",
+        ipr_acc
+      )
+    )
+
+# Extract unique miRNA–domain associations per species for high-DRRI domains
+species_mirna_high_drri_domain_generalist_df <- species_mirna_gene_domain_generalist_df %>%
+  semi_join(high_drri_domains_generalist_df, by = "ipr_acc") %>%
+  distinct(Species, psRNATarget_miRNA, ipr_acc, ipr_desc) %>%
+  arrange(Species, psRNATarget_miRNA, ipr_desc)
+
+# Format the final species-level miRNA–domain association table
+df_mirna_high_drri_domains_generalist <- species_mirna_high_drri_domain_generalist_df %>%
+  dplyr::rename(
+    "miRNA" = psRNATarget_miRNA,
+    "InterPro accession" = ipr_acc,
+    "Domain description" = ipr_desc
+  ) %>%
+  mutate(
+    `InterPro accession` = ifelse(
+      `InterPro accession` == "IPRXXXX",
+      "DRRD",
+      `InterPro accession`
+    ) 
+  )
+
+
+# 1.3) Intermediate
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Select protein domains with a median DRRI above the defined threshold
+high_drri_domains_intermediate_df <- res_intermediate$df_importance_domains %>%
+  filter(median_rri_genes > median_drri_threshold) %>%
+  distinct(ipr_acc)
+
+# Extract unique miRNA–gene–domain associations per species from Pfam annotations
+species_mirna_gene_domain_intermediate_df <- cdna_pep_psRNATarget_go_interproscan_Intermediate_df %>%
+  filter(db == "Pfam") %>%
+  distinct(Species, psRNATarget_miRNA, cdna_gene, ipr_acc, ipr_desc) %>%
+  filter(ipr_acc != "-", ipr_desc != "-") %>%
+    dplyr::mutate(
+      ipr_desc = ifelse(
+        grepl("^Disease resistance", ipr_desc),
+        "Disease resistance related domains",
+        ipr_desc
+      ),
+      ipr_acc = ifelse(
+        grepl("^Disease resistance", ipr_desc),
+        "IPRXXXX",
+        ipr_acc
+      )
+    )
+
+# Extract unique miRNA–domain associations per species for high-DRRI domains
+species_mirna_high_drri_domain_intermediate_df <- species_mirna_gene_domain_intermediate_df %>%
+  semi_join(high_drri_domains_intermediate_df, by = "ipr_acc") %>%
+  distinct(Species, psRNATarget_miRNA, ipr_acc, ipr_desc) %>%
+  arrange(Species, psRNATarget_miRNA, ipr_desc)
+
+# Format the final species-level miRNA–domain association table
+df_mirna_high_drri_domains_intermediate <- species_mirna_high_drri_domain_intermediate_df %>%
+  dplyr::rename(
+    "miRNA" = psRNATarget_miRNA,
+    "InterPro accession" = ipr_acc,
+    "Domain description" = ipr_desc
+  ) %>%
+  mutate(
+    `InterPro accession` = ifelse(
+      `InterPro accession` == "IPRXXXX",
+      "DRRD",
+      `InterPro accession`
+    ) 
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Build protein domain DRRI summary dataframes
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 2.1) FamSpec
 # ─────────────────────────────────────────────────────────────────────────────
 
 df_domains_famspec <- res_famspec$df_importance_domains_ge_min %>%
@@ -528,7 +681,7 @@ df_domains_famspec <- res_famspec$df_importance_domains_ge_min %>%
   )
 
 
-# 1.2) Generalist
+# 2.2) Generalist
 # ─────────────────────────────────────────────────────────────────────────────
 
 df_domains_generalist <- res_generalist$df_importance_domains_ge_min %>%
@@ -567,7 +720,7 @@ df_domains_generalist <- res_generalist$df_importance_domains_ge_min %>%
   )
 
 
-# 1.3) Intermediate
+# 2.3) Intermediate
 # ─────────────────────────────────────────────────────────────────────────────
 
 df_domains_intermediate <- res_intermediate$df_importance_domains_ge_min %>%
@@ -607,10 +760,10 @@ df_domains_intermediate <- res_intermediate$df_importance_domains_ge_min %>%
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2) Build Fisher test dataframes
+# 3) Build protein domain enrichment dataframes (Fisher's exact test)
 # ─────────────────────────────────────────────────────────────────────────────
 
-# 1.0) Build IPR accession lookup table (ipr_acc <-> ipr_desc)
+# 3.0) Build IPR accession lookup table (ipr_acc <-> ipr_desc)
 # ─────────────────────────────────────────────────────────────────────────────
 ipr_lookup <- bind_rows(
   prot_domain_enrichment_all$counts_list$Generalist,
@@ -621,7 +774,7 @@ ipr_lookup <- bind_rows(
   distinct()
 
 
-# 2.1) All
+# 3.1) All
 # ─────────────────────────────────────────────────────────────────────────────
 fisher_table_paper_all <- prot_domain_enrichment_all$enriched_one_vs_rest %>%
   left_join(sp_names %>% dplyr::select(Species, Species_family), by = "Species") %>%
@@ -661,7 +814,7 @@ fisher_table_paper_all <- prot_domain_enrichment_all$enriched_one_vs_rest %>%
     `Protein domain`
   )
 
-# 2.2) Biotic
+# 3.2) Biotic
 # ─────────────────────────────────────────────────────────────────────────────
 fisher_table_paper_biotic <- prot_domain_enrichment_biotic$enriched_one_vs_rest %>%
   left_join(sp_names %>% dplyr::select(Species, Species_family), by = "Species") %>%
@@ -701,7 +854,7 @@ fisher_table_paper_biotic <- prot_domain_enrichment_biotic$enriched_one_vs_rest 
     `Protein domain`
   )
 
-# 2.3) Abiotic
+# 3.3) Abiotic
 # ─────────────────────────────────────────────────────────────────────────────
 fisher_table_paper_abiotic <- prot_domain_enrichment_abiotic$enriched_one_vs_rest %>%
   left_join(sp_names %>% dplyr::select(Species, Species_family), by = "Species") %>%
@@ -743,14 +896,22 @@ fisher_table_paper_abiotic <- prot_domain_enrichment_abiotic$enriched_one_vs_res
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2) Save to excel
+# 4) Export dataframes to Excel
 # ─────────────────────────────────────────────────────────────────────────────
 
-write_xlsx(df_domains_famspec, path = paste0(paper_out_dir, "/05-FamilySpecific_miRNA_TargetDomains_RRI.xlsx"))
-write_xlsx(df_domains_generalist, path = paste0(paper_out_dir, "/06-Generalist_miRNA_TargetDomains_RRI.xlsx"))
-write_xlsx(df_domains_intermediate, path = paste0(paper_out_dir, "/07-Intermediate_miRNA_TargetDomains_RRI.xlsx"))
-write_xlsx(fisher_table_paper_all, path = paste0(paper_out_dir, "/08-Enriched_TargetDomains_All_miRNAs.xlsx"))
-write_xlsx(fisher_table_paper_biotic, path = paste0(paper_out_dir, "/09-Enriched_TargetDomains_BioticResponsive_miRNAs.xlsx"))
-write_xlsx(fisher_table_paper_abiotic, path = paste0(paper_out_dir, "/10-Enriched_TargetDomains_AbioticResponsive_miRNAs.xlsx"))
+# Export species-level miRNA–target domain association tables
+write_xlsx(df_mirna_high_drri_domains_generalist, path = paste0(paper_out_dir, "/05-Generalist_miRNA_HighDRRI_TargetDomainAssociations.xlsx"))
+write_xlsx(df_mirna_high_drri_domains_intermediate, path = paste0(paper_out_dir, "/06-Intermediate_miRNA_HighDRRI_TargetDomainAssociations.xlsx"))
+write_xlsx(df_mirna_high_drri_domains_famspec, path = paste0(paper_out_dir, "/07-FamilySpecific_miRNA_HighDRRI_TargetDomainAssociations.xlsx"))
+
+# Export protein domain DRRI summary tables
+write_xlsx(df_domains_famspec, path = paste0(paper_out_dir, "/08-FamilySpecific_miRNA_TargetDomains_RRI.xlsx"))
+write_xlsx(df_domains_generalist, path = paste0(paper_out_dir, "/09-Generalist_miRNA_TargetDomains_RRI.xlsx"))
+write_xlsx(df_domains_intermediate, path = paste0(paper_out_dir, "/10-Intermediate_miRNA_TargetDomains_RRI.xlsx"))
+
+# Export protein domain enrichment tables
+write_xlsx(fisher_table_paper_all, path = paste0(paper_out_dir, "/11-Enriched_TargetDomains_All_miRNAs.xlsx"))
+write_xlsx(fisher_table_paper_biotic, path = paste0(paper_out_dir, "/12-Enriched_TargetDomains_BioticResponsive_miRNAs.xlsx"))
+write_xlsx(fisher_table_paper_abiotic, path = paste0(paper_out_dir, "/13-Enriched_TargetDomains_AbioticResponsive_miRNAs.xlsx"))
 
 ```

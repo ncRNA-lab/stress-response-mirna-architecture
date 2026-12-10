@@ -1,0 +1,978 @@
+---
+title: "Protein domain enrichment in miRNA targets using complete proteomes as background"
+author: "antoglz"
+date: "2026-11-23"
+output: html_document
+---
+
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load required libraries (suppressing startup messages)
+suppressPackageStartupMessages({
+  library(here)
+  library(dplyr)
+  library(tidyr)
+  library(data.table)
+  library(ComplexHeatmap)
+  library(circlize)
+  library(grid)
+})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Import centralized configuration
+source(here::here("02-Scripts", "R", "00-Config_supporting_analyses.R"))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Analysis parameters
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define the significance threshold for protein domain enrichment
+fdr_thr <- 0.05
+
+# Define the miRNA classification groups
+mirna_groups <- c("Generalist", "Intermediate", "FamilySpecific")
+
+# Define the color palette for the three miRNA groups
+colors_v <- c(
+  Generalist = "#af82e0",
+  Intermediate = "#e082b5",
+  FamilySpecific = "#56b5bc"
+)
+
+# Define the color for non-significant heatmap cells
+ns_col <- "grey85"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Create the output directory
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define output directories
+output_dirs <- c(
+  supporting_output_dir,
+  odir_domain_enrichment,
+  odir_domain_enrichment_tables,
+  odir_domain_enrichment_figures
+)
+
+# Create output directories if necessary
+invisible(
+  lapply(
+    output_dirs,
+    dir.create,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+)
+
+# Verify that all output directories exist
+missing_output_dirs <- output_dirs[!dir.exists(output_dirs)]
+
+if (length(missing_output_dirs) > 0L) {
+  stop(
+    "Unable to create supporting analysis output directories:\n",
+    paste(missing_output_dirs, collapse = "\n"),
+    call. = FALSE
+  )
+}
+
+```
+
+
+# 2. Input Data Preparation
+
+```{r input-data-preparation}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Load input metadata
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Load metadata containing species information and taxonomic classification
+info_table_summary <- readRDS(info_table_summary_path)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Identify species with InterProScan annotations
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Identify all InterProScan TSV files in the directory
+interpro_files <- list.files(
+  path = interpro_dir,
+  pattern = "\\.tsv$",
+  full.names = TRUE
+)
+
+# Extract species names from filenames by removing the TSV extension
+# and replacing underscores with spaces
+species_names <- basename(interpro_files) %>%
+  sub(pattern = "\\.tsv$", replacement = "") %>%
+  gsub(pattern = "_", replacement = " ")
+
+# Create a dataframe linking each species to its InterProScan file
+species_files_df <- data.frame(
+  Species = species_names,
+  interpro_file = interpro_files
+)
+
+```
+
+
+# 3. Protein Domain Enrichment Analysis
+
+```{r protein-domain-enrichment}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Optional exclusion of previously characterized NLR-targeting miRNAs
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Enable or disable the exclusion of known NLR-targeting miRNA families.
+exclude_known_nlr_mirnas <- FALSE
+
+# Define miRNA families previously associated with NLR regulation.
+known_nlr_mirnas <- c()
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Initialize results list
+# ─────────────────────────────────────────────────────────────────────────────
+
+domain_enrichment_results <- list()
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Iterate over miRNA classifications
+# ─────────────────────────────────────────────────────────────────────────────
+
+for (mirna_group in names(mirna_input_files)) {
+
+  message("Processing miRNA group: ", mirna_group)
+
+  # Load miRNA-target domain annotations
+  mirna_target_domain_df <- readRDS(mirna_input_files[[mirna_group]])
+  
+  # Optionally exclude known NLR-targeting miRNA families.
+  if (exclude_known_nlr_mirnas) {
+  
+    # Count interactions before filtering.
+    n_before <- nrow(mirna_target_domain_df)
+  
+    # Remove all interactions involving known NLR-targeting miRNAs.
+    mirna_target_domain_df <- mirna_target_domain_df %>%
+      filter(!psRNATarget_miRNA %in% known_nlr_mirnas)
+  
+    # Report the number of removed interactions.
+    message(
+      mirna_group,
+      " - Removed interactions: ",
+      n_before - nrow(mirna_target_domain_df)
+    )
+  }
+  
+  # ───────────────────────────────────────────────────────────────────────────
+  # 4) Prepare the miRNA-target domain dataframe
+  # ───────────────────────────────────────────────────────────────────────────
+  
+  # Retain only Pfam annotations associated with valid InterPro identifiers.
+  # Remove duplicated miRNA-target-domain combinations while preserving
+  # distinct miRNA interactions associated with the same target protein.
+  mirna_target_domain_clean_df <- mirna_target_domain_df %>%
+    filter(db == "Pfam", !is.na(ipr_acc), ipr_acc != "-") %>%
+    distinct(
+      Species,
+      psRNATarget_miRNA,
+      protein,
+      ipr_acc,
+      ipr_desc
+    )
+  
+  # ───────────────────────────────────────────────────────────────────────────
+  # 5) Initialize iterative analysis across species
+  # ───────────────────────────────────────────────────────────────────────────
+  
+  # Initialize lists to store enrichment results across species.
+  domain_representation_list <- list()
+  domain_enrichment_list <- list()
+  significant_domains_list <- list()
+  
+  # Iterate over all species with available InterProScan annotations.
+  for (i in seq_len(nrow(species_files_df))) {
+  
+    # Retrieve the species name and its corresponding InterProScan file.
+    current_species <- species_files_df$Species[i]
+    current_file <- species_files_df$interpro_file[i]
+  
+    message("Processing species: ", current_species)
+  
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.1) Prepare miRNA-target domain annotations
+    # ─────────────────────────────────────────────────────────────────────────
+    
+    # Skip the current species if no miRNA-target domain annotations are available.
+    if (!current_species %in% mirna_target_domain_clean_df$Species) {
+      message("Skipping species: ", current_species,
+              " - No miRNA-target domain annotations available.")
+      next
+    }
+    
+    # Select miRNA-target domain annotations for the current species.
+    species_mirna_target_domain_df <- mirna_target_domain_clean_df %>%
+      filter(Species == current_species) %>%
+      mutate(gene_id = sub("\\..*$", "", protein))
+    
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.2) Prepare InterProScan annotations
+    # ─────────────────────────────────────────────────────────────────────────
+  
+    # Read InterProScan annotations for the current species.
+    species_interpro <- fread(
+      current_file,
+      header = FALSE,
+      sep = "\t",
+      fill = TRUE,
+      quote=""
+    )
+  
+    # Retain only Pfam annotations associated with valid InterPro identifiers.
+    # Extract protein identifiers, InterPro accessions, and domain descriptions.
+    # Convert protein identifiers to gene-level identifiers and remove
+    # duplicated gene-domain combinations.
+    species_interpro_filt_df <- species_interpro %>%
+      filter(V4 == "Pfam", !is.na(V12), V12 != "-") %>%
+      select(
+        protein_id = V1,
+        interpro_id = V12,
+        domain_name = V13
+      ) %>%
+      mutate(
+        gene_id = sub("\\..*$", "", protein_id),
+    
+        # Group disease resistance-related domains
+        interpro_id = if_else(
+          !is.na(domain_name) & grepl("^Disease resistance", domain_name),
+          "IPRXXXX",
+          interpro_id
+        ),
+    
+        domain_name = if_else(
+          !is.na(domain_name) & grepl("^Disease resistance", domain_name),
+          "Disease resistance related domains",
+          domain_name
+        )
+      ) %>%
+      distinct(gene_id, interpro_id, .keep_all = TRUE)
+    
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.3) Calculate domain representation in the complete proteome
+    # ─────────────────────────────────────────────────────────────────────────
+  
+    # Count the number of distinct genes containing each InterPro domain
+    # in the complete proteome (background).
+    species_background <- species_interpro_filt_df %>%
+      group_by(interpro_id) %>%
+      summarise(
+        proteome_genes = n_distinct(gene_id),
+        .groups = "drop"
+      )
+  
+  
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.4) Calculate domain representation among miRNA targets
+    # ─────────────────────────────────────────────────────────────────────────
+    
+    # Identify unique miRNA-targeted genes.
+    species_target_genes <- species_mirna_target_domain_df %>%
+      distinct(gene_id)
+    
+    # Identify gene-domain combinations in the proteome that correspond
+    # to miRNA-targeted genes.
+    # Domain annotations are taken directly from the proteome background.
+    species_target_domains <- species_interpro_filt_df %>%
+      semi_join(
+        species_target_genes,
+        by = "gene_id"
+      )
+    
+    # Count the number of distinct miRNA-targeted genes containing
+    # each InterPro domain.
+    species_mirna_target_domain_counts <- species_target_domains %>%
+      group_by(interpro_id) %>%
+      summarise(
+        target_genes = n_distinct(gene_id),
+        .groups = "drop"
+      )
+  
+  
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.5) Calculate domain representation among miRNA targets
+    # ─────────────────────────────────────────────────────────────────────────
+  
+    # Merge domain frequencies from the proteome and miRNA-target datasets.
+    # Replace missing target counts with zero.
+    # Calculate the fraction of domain-containing genes targeted by miRNAs.
+    species_domain_representation <- species_background %>%
+      left_join(
+        species_mirna_target_domain_counts,
+        by = "interpro_id"
+      ) %>%
+      mutate(
+        target_genes = coalesce(target_genes, 0L),
+        target_fraction = target_genes / proteome_genes,
+        Species = current_species
+      ) %>%
+      select(
+        Species,
+        interpro_id,
+        proteome_genes,
+        target_genes,
+        target_fraction
+      )
+    
+      # ─────────────────────────────────────────────────────────────────────────
+      # 5.6) Define the gene universe for enrichment analysis
+      # ─────────────────────────────────────────────────────────────────────────
+      
+      # Retrieve unique genes from the annotated proteome.
+      species_all_genes <- unique(
+        species_interpro_filt_df$gene_id
+      )
+      
+      # Calculate the total number of annotated genes (N) and the number
+      # of miRNA-targeted genes belonging to the same background universe (T).
+      N <- length(species_all_genes)
+      
+      T <- sum(
+        species_all_genes %in% species_target_genes$gene_id
+      )
+      
+      # Add gene universe statistics to the domain representation dataframe.
+      species_domain_representation <- species_domain_representation %>%
+        mutate(
+          N = N,
+          T = T
+        )
+      
+      # Display gene universe statistics.
+      message(
+        current_species,
+        " - Background genes: ", N,
+        " | miRNA-targeted genes: ", T
+      )
+    
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.7) Validate contingency tables
+    # ─────────────────────────────────────────────────────────────────────────
+    
+    # Verify that all counts are valid for Fisher's exact test.
+    # Target genes cannot exceed the number of genes containing a domain
+    # or the total number of miRNA-targeted genes in the background.
+    # All contingency table cells must contain non-negative values.
+    stopifnot(
+      T <= N,
+      all(species_domain_representation$target_genes <=
+            species_domain_representation$proteome_genes),
+      all(species_domain_representation$target_genes <= T),
+      all(
+        N - T - species_domain_representation$proteome_genes +
+          species_domain_representation$target_genes >= 0
+      )
+    )
+    
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.8) Perform Fisher's exact test for domain enrichment
+    # ─────────────────────────────────────────────────────────────────────────
+    
+    # Perform a one-sided Fisher's exact test for each InterPro domain.
+    # The test evaluates whether genes containing a given domain are
+    # significantly overrepresented among miRNA-targeted genes.
+    species_domain_enrichment <- species_domain_representation %>%
+      rowwise() %>%
+      mutate(
+        fisher_result = list(fisher.test(
+          matrix(c(
+            target_genes,
+            T - target_genes,
+            proteome_genes - target_genes,
+            N - T - proteome_genes + target_genes
+          ), nrow = 2),
+          alternative = "greater"
+        )),
+        pvalue = fisher_result$p.value,
+        odds_ratio = unname(fisher_result$estimate)
+      ) %>%
+      ungroup() %>%
+      select(-fisher_result) %>%
+      mutate(
+        padj = p.adjust(pvalue, method = "BH")
+      )
+  
+    
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.9) Add InterPro domain descriptions
+    # ─────────────────────────────────────────────────────────────────────────
+    
+    # Add InterPro domain descriptions from the proteome annotations.
+    # Retain one description per InterPro identifier to avoid duplicate rows.
+    species_domain_enrichment <- species_domain_enrichment %>%
+      left_join(
+        species_interpro_filt_df %>%
+          distinct(interpro_id, .keep_all = TRUE) %>%
+          select(interpro_id, domain_name),
+        by = "interpro_id"
+      ) %>%
+      relocate(domain_name, .after = interpro_id)
+    
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.10) Identify significantly enriched domains
+    # ─────────────────────────────────────────────────────────────────────────
+    
+    # Identify domains significantly overrepresented among miRNA targets.
+    # Retain domains with FDR < 0.05 and odds ratio > 1.
+    species_significant_domains <- species_domain_enrichment %>%
+      filter(padj < fdr_thr, odds_ratio > 1) %>%
+      arrange(padj)
+    
+    # Display the number of significantly enriched domains.
+    message(
+      current_species,
+      " - Significantly enriched domains: ",
+      nrow(species_significant_domains)
+    )
+  
+    # ─────────────────────────────────────────────────────────────────────────
+    # 5.11) Store results and release memory
+    # ─────────────────────────────────────────────────────────────────────────
+    
+    # Store domain representation and enrichment results for each species.
+    domain_representation_list[[current_species]] <- species_domain_representation
+    domain_enrichment_list[[current_species]] <- species_domain_enrichment
+    significant_domains_list[[current_species]] <- species_significant_domains
+    
+    # Remove large intermediate dataframes to reduce memory usage.
+    rm(species_interpro, species_interpro_filt_df)
+    
+    # Trigger garbage collection before processing the next species.
+    gc()
+    
+    message("Completed species: ", current_species)
+  }
+  
+  # ───────────────────────────────────────────────────────────────────────────
+  # 6) Combine enrichment results across species
+  # ───────────────────────────────────────────────────────────────────────────
+  
+  # Combine domain representation results across species.
+  domain_representation_df <- bind_rows(domain_representation_list)
+  
+  # Combine Fisher enrichment results across species.
+  domain_enrichment_df <- bind_rows(domain_enrichment_list)
+  
+  # Combine significantly enriched domains from Fisher.
+  significant_domains_df <- bind_rows(significant_domains_list)
+  
+  # Summarize the number of significantly enriched domains, the proportion
+  # of miRNA-targeted genes, and the annotated gene universe for each species.
+  enrichment_summary_df <- domain_enrichment_df %>%
+    group_by(Species) %>%
+    summarise(
+      background_genes = dplyr::first(N),
+      mirna_target_genes = dplyr::first(T),
+      target_percentage = 100 * dplyr::first(T) / dplyr::first(N),
+      total_domains = n_distinct(interpro_id),
+      domains_with_targets = sum(target_genes > 0),
+      significant_domains = sum(
+        padj < fdr_thr & odds_ratio > 1,
+        na.rm = TRUE
+      ),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(significant_domains))
+
+  
+  # Store results for the current miRNA group
+  domain_enrichment_results[[mirna_group]] <- list(
+    domain_representation = domain_representation_df,
+    domain_enrichment = domain_enrichment_df,
+    significant_domains = significant_domains_df,
+    enrichment_summary = enrichment_summary_df
+  )
+
+  message("Completed miRNA group: ", mirna_group)
+
+}
+
+```
+
+
+# 4. Visualization of Protein Domain Enrichment
+
+```{r protein-domain-heatmap}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare species taxonomy
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retrieve species and their corresponding plant families
+species_taxonomy_df <- info_table_summary %>%
+  select(Species, Species_family) %>%
+  distinct() %>%
+  filter(
+    !is.na(Species),
+    Species != "",
+    !is.na(Species_family),
+    Species_family != ""
+  )
+
+# Verify that each species belongs to only one family
+stopifnot(
+  !anyDuplicated(species_taxonomy_df$Species)
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Combine enrichment results across miRNA groups
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Combine domain enrichment results from all three miRNA classifications
+heatmap_enrichment_df <- bind_rows(
+  lapply(mirna_groups, function(g) {
+    domain_enrichment_results[[g]]$domain_enrichment %>%
+      mutate(miRNA_group = g)
+  })
+) %>%
+  left_join(species_taxonomy_df, by = "Species") %>%
+  filter(!is.na(Species_family)) %>%
+  mutate(
+    enriched = !is.na(padj) &
+      !is.na(odds_ratio) &
+      padj < fdr_thr &
+      odds_ratio > 1
+  )
+
+# Create consistent domain labels using InterPro identifiers
+domain_labels_df <- heatmap_enrichment_df %>%
+  filter(!is.na(interpro_id)) %>%
+  group_by(interpro_id) %>%
+  summarise(
+    domain_name = {
+      x <- sort(unique(domain_name[!is.na(domain_name) & domain_name != ""]))
+      if (length(x) > 0) x[1] else "Unknown domain"
+    },
+    .groups = "drop"
+  ) %>%
+  mutate(
+    domain_label = paste(interpro_id, domain_name, sep = " | ")
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Identify domains enriched in at least three plant families
+#    within at least one miRNA group
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Count the number of families and species showing significant enrichment
+# for each domain within each miRNA classification
+domain_family_summary <- heatmap_enrichment_df %>%
+  filter(enriched) %>%
+  group_by(miRNA_group, interpro_id) %>%
+  summarise(
+    n_families = n_distinct(Species_family),
+    n_species = n_distinct(Species),
+    .groups = "drop"
+  )
+
+# Retain domains enriched in at least three distinct plant families
+# within at least one of the three miRNA groups
+domains_to_keep <- domain_family_summary %>%
+  filter(n_families >= 3) %>%
+  distinct(interpro_id) %>%
+  pull(interpro_id)
+
+if (length(domains_to_keep) == 0) {
+  stop("No domains are enriched in at least three plant families.")
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Order domains by their weighted enrichment distribution
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Assign a position to each evolutionary miRNA classification
+# Generalist domains should appear toward the top of the heatmap,
+# whereas FamilySpecific domains should appear toward the bottom
+group_positions <- c(
+  Generalist = 1,
+  Intermediate = 2,
+  FamilySpecific = 3
+)
+
+# Calculate the contribution of each miRNA classification
+# Weights combine taxonomic breadth and enrichment recurrence:
+# n_families * sqrt(n_species)
+domain_weights_df <- domain_family_summary %>%
+  filter(interpro_id %in% domains_to_keep) %>%
+  mutate(
+    group_position = unname(group_positions[miRNA_group]),
+    enrichment_weight = n_families * sqrt(n_species)
+  )
+
+# Calculate the weighted evolutionary position of each domain
+# Values near 1 indicate predominantly Generalist enrichment
+# Values near 2 indicate predominantly Intermediate enrichment
+# Values near 3 indicate predominantly FamilySpecific enrichment
+domain_order_df <- domain_weights_df %>%
+  group_by(interpro_id) %>%
+  summarise(
+    weighted_position = weighted.mean(
+      group_position,
+      w = enrichment_weight
+    ),
+    total_weight = sum(enrichment_weight),
+    max_families = max(n_families),
+    total_species = sum(n_species),
+    .groups = "drop"
+  ) %>%
+  left_join(domain_labels_df, by = "interpro_id") %>%
+  arrange(
+    weighted_position,
+    desc(max_families),
+    desc(total_weight),
+    domain_label
+  )
+
+# Define the common domain order for all three heatmaps
+domain_order <- domain_order_df$interpro_id
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Define a common species order
+#    Plant families alphabetically, then species alphabetically
+# ─────────────────────────────────────────────────────────────────────────────
+
+species_order_df <- species_taxonomy_df %>%
+  filter(Species %in% unique(heatmap_enrichment_df$Species)) %>%
+  arrange(Species_family, Species)
+
+species_order <- species_order_df$Species
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Prepare log2(OR) values for significantly enriched domains
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Assign log2(OR) values only to significantly enriched domains
+# Non-significant combinations remain NA and will be displayed in grey
+heatmap_plot_df <- heatmap_enrichment_df %>%
+  filter(interpro_id %in% domains_to_keep) %>%
+  mutate(
+    log2_or = ifelse(enriched, log2(odds_ratio), NA_real_)
+  ) %>%
+  group_by(miRNA_group, Species, interpro_id) %>%
+  summarise(
+    log2_or = {
+      x <- log2_or[!is.na(log2_or)]
+      if (length(x) == 0) NA_real_ else max(x)
+    },
+    .groups = "drop"
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7) Define a shared log2(OR) scale across all heatmaps
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retrieve finite log2(OR) values across all miRNA groups
+finite_vals <- heatmap_plot_df$log2_or[
+  is.finite(heatmap_plot_df$log2_or)
+]
+
+if (length(finite_vals) == 0) {
+  stop("No finite log2(OR) values available.")
+}
+
+# Define the common upper limit for all color gradients
+max_log2or <- max(finite_vals)
+
+if (max_log2or <= 0) {
+  max_log2or <- 1
+}
+
+# Display infinite odds ratios at the maximum color intensity
+heatmap_plot_df <- heatmap_plot_df %>%
+  mutate(
+    log2_or = ifelse(
+      is.infinite(log2_or) & log2_or > 0,
+      max_log2or,
+      log2_or
+    )
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 8) Generate one ComplexHeatmap object per miRNA group
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Initialize list to store heatmaps and their underlying matrices
+domain_heatmap_results <- list()
+
+for (mirna_group in mirna_groups) {
+
+  message("Generating heatmap: ", mirna_group)
+
+  # Select enrichment results for the current miRNA classification
+  group_df <- heatmap_plot_df %>%
+    filter(miRNA_group == mirna_group)
+
+  # Initialize a matrix with identical rows and columns across groups
+  heatmap_mat <- matrix(
+    NA_real_,
+    nrow = length(domain_order),
+    ncol = length(species_order),
+    dimnames = list(domain_order, species_order)
+  )
+
+  # Identify matrix positions for each domain-species combination
+  row_idx <- match(group_df$interpro_id, domain_order)
+  col_idx <- match(group_df$Species, species_order)
+
+  valid_idx <- !is.na(row_idx) & !is.na(col_idx)
+
+  # Populate the matrix with significant log2(OR) values
+  heatmap_mat[
+    cbind(row_idx[valid_idx], col_idx[valid_idx])
+  ] <- group_df$log2_or[valid_idx]
+
+  # Replace InterPro identifiers with descriptive domain labels
+  rownames(heatmap_mat) <- domain_order_df$domain_label
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 8.1) Define group-specific color gradient
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Retrieve the color associated with the current miRNA group
+  group_color <- colors_v[[mirna_group]]
+
+  # Generate lighter shades of the corresponding group color
+  light_color <- grDevices::colorRampPalette(
+    c("white", group_color)
+  )(5)[2]
+
+  medium_color <- grDevices::colorRampPalette(
+    c("white", group_color)
+  )(5)[4]
+
+  # Use the same log2(OR) limits for all three miRNA groups
+  col_fun <- circlize::colorRamp2(
+    c(0, max_log2or / 2, max_log2or),
+    c(light_color, medium_color, group_color)
+  )
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 8.2) Generate heatmap
+  # ───────────────────────────────────────────────────────────────────────────
+
+  ht <- Heatmap(
+    heatmap_mat,
+
+    name = paste0("log2(OR)_", mirna_group),
+    col = col_fun,
+    na_col = ns_col,
+
+    cluster_rows = FALSE,
+    cluster_columns = FALSE,
+
+    show_row_names = mirna_group == "Generalist",
+    row_names_side = "left",
+    row_names_gp = gpar(fontsize = 8),
+    row_names_max_width = unit(14, "cm"),
+
+    show_column_names = TRUE,
+    column_names_side = "bottom",
+    column_names_rot = 45,
+    column_names_gp = gpar(
+      fontsize = 9,
+      fontface = "italic"
+    ),
+
+    rect_gp = gpar(
+      col = "white",
+      lwd = 0.6
+    ),
+
+    row_title = NULL,
+    column_title = mirna_group,
+    column_title_gp = gpar(
+      fontsize = 11,
+      fontface = "bold"
+    ),
+
+    width = unit(10, "cm"),
+
+    show_heatmap_legend = TRUE,
+
+    heatmap_legend_param = list(
+      title = "log2(OR)",
+      at = pretty(c(0, max_log2or), n = 4),
+      legend_height = unit(4, "cm")
+    )
+  )
+
+  # Store the heatmap and its underlying enrichment matrix
+  domain_heatmap_results[[mirna_group]] <- list(
+    heatmap = ht,
+    matrix = heatmap_mat
+  )
+
+  message("Completed heatmap: ", mirna_group)
+}
+
+```
+
+
+# 5. Data Export for Manuscript Preparation
+
+```{r domain-enrichment-export}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare protein domain enrichment heatmaps for export
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Collect heatmaps from the three miRNA classifications
+heatmaps <- list(
+  Generalist = domain_heatmap_results$Generalist$heatmap,
+  Intermediate = domain_heatmap_results$Intermediate$heatmap,
+  FamilySpecific = domain_heatmap_results$FamilySpecific$heatmap
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Save individual heatmaps as PDF files
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Export each heatmap to the centralized figures directory
+for (group in names(heatmaps)) {
+  pdf(
+    file = file.path(
+      odir_domain_enrichment_figures,
+      paste0("Domain_heatmap_", group, ".pdf")
+    ),
+    width = 10,
+    height = 8
+  )
+  ComplexHeatmap::draw(
+    heatmaps[[group]],
+    heatmap_legend_side = "right"
+  )
+  dev.off()
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Combine significantly enriched domains across miRNA groups
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Combine significant enrichment results from all three miRNA classifications
+significant_domain_table <- bind_rows(
+  lapply(mirna_groups, function(group) {
+
+    domain_enrichment_results[[group]]$significant_domains %>%
+      mutate(miRNA_group = group)
+
+  })
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Add species taxonomy
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retrieve species and their corresponding plant families
+species_taxonomy_export <- info_table_summary %>%
+  select(Species, Species_family) %>%
+  distinct()
+
+# Add plant family information to the enrichment results
+significant_domain_table <- significant_domain_table %>%
+  left_join(
+    species_taxonomy_export,
+    by = "Species"
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Prepare supplementary enrichment table
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Select and rename columns for manuscript preparation
+significant_domain_table <- significant_domain_table %>%
+  select(
+    Species,
+    Species_family,
+    interpro_id,
+    domain_name,
+    miRNA_group,
+    odds_ratio,
+    padj
+  ) %>%
+  rename(
+    `Plant Family` = Species_family,
+    `InterPro accession` = interpro_id,
+    `Domain description` = domain_name,
+    `miRNA group` = miRNA_group,
+    `Odds ratio` = odds_ratio,
+    FDR = padj
+  ) %>%
+  # Order results by miRNA group, species and statistical significance
+  mutate(
+    `miRNA group` = factor(
+      `miRNA group`,
+      levels = mirna_groups
+    )
+  ) %>%
+  arrange(
+    `miRNA group`,
+    Species,
+    FDR,
+    `InterPro accession`
+  ) %>%
+  mutate(
+    `miRNA group` = as.character(`miRNA group`)
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Prepare table for Excel export
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Preserve infinite odds ratios as explicit "Inf" labels in Excel
+# Keep FDR values numeric to allow subsequent filtering and sorting
+significant_domain_table_export <- significant_domain_table %>%
+  mutate(
+    `Odds ratio` = as.character(`Odds ratio`)
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Save supplementary enrichment table
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Export all significantly enriched domains to the centralized tables directory
+writexl::write_xlsx(
+  significant_domain_table_export,
+  path = file.path(
+    odir_domain_enrichment_tables,
+    "01-Protein_domain_enrichment_significant_domains.xlsx"
+  )
+)
+
+```

@@ -1,0 +1,617 @@
+---
+title: "Predicted target gene counts across miRNA families and generality classes"
+author: "antoglz"
+date: "2026-11-23"
+output: html_document
+---
+
+
+# 1. Environment Setup and Dependencies
+
+```{r 01-setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load required libraries (suppressing startup messages)
+suppressPackageStartupMessages({
+  library(here)
+  library(dplyr)
+  library(tidyr)
+  library(tibble)
+  library(readr)
+  library(stringr)
+  library(ggplot2)  # Required internally by miRNAs_classification()
+})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+source(here::here("02-Scripts", "R", "00-Config_supporting_analyses.R"))
+source(here::here("02-Scripts", "R", "03-Functions_supporting_analyses.R"))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Analysis parameters
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Match the original study's family-classification settings
+min_families <- 10L
+classification_clustering <- TRUE
+max_expectation <- NULL  # psRNATarget input files already filtered at Expectation <= 3
+
+# Select species for analysis (NULL = all species with predictions)
+selected_species <- c(
+  "Actinidia_chinensis",
+  "Arabidopsis_thaliana",
+  "Brassica_napus",
+  "Brassica_rapa",
+  "Cucumis_melo",
+  "Glycine_max",
+  "Medicago_truncatula",
+  "Musa_acuminata",
+  "Oryza_sativa",
+  "Triticum_aestivum",
+  "Zea_mays",
+  "Capsicum_annuum",
+  "Solanum_lycopersicum",
+  "Solanum_tuberosum",
+  "Vitis_vinifera"
+)
+
+# Enable or disable result export
+export_results <- TRUE
+
+# Define miRNA generality classes
+class_levels <- c("General", "Intermediate", "Specific")
+
+# Verify inputs before processing
+stopifnot(file.exists(original_pre_abs_table_path), dir.exists(psrnatarget_dir_path), dir.exists(cdna_dir_path))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Create the output directory
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define output directories
+output_dirs <- c(
+  supporting_output_dir,
+  odir_target_counts,
+  odir_target_counts_tables,
+  odir_target_counts_figures
+)
+
+# Create output directories if necessary
+invisible(
+  lapply(
+    output_dirs,
+    dir.create,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+)
+
+# Verify that all output directories exist
+missing_output_dirs <- output_dirs[!dir.exists(output_dirs)]
+
+if (length(missing_output_dirs) > 0L) {
+  stop(
+    "Unable to create supporting analysis output directories:\n",
+    paste(missing_output_dirs, collapse = "\n"),
+    call. = FALSE
+  )
+}
+
+```
+
+
+# 2. miRNA Family Classification
+
+```{r 02-classification}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Reproduce the original generality classification
+# ─────────────────────────────────────────────────────────────────────────────
+
+binary_matrix <- generate_binary_matrix(
+  pre_abs_table_path = original_pre_abs_table_path,
+  min_families = min_families
+)
+
+classification_results <- miRNAs_classification(
+  pre_abs_table = binary_matrix,
+  save_table_dir = NULL,
+  save_plot_dir = NULL,
+  clustering = classification_clustering
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Prepare canonical miRNA family classification and member mapping
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Preserve compound miRNA families as defined in the original classification
+family_classification <- classification_results$table %>%
+  dplyr::transmute(
+    miRNA = as.character(miRNAs),
+    Classification = dplyr::recode(
+      as.character(Classification),
+      Intermediate1 = "Intermediate",
+      Intermediate2 = "Specific",
+      Specialist = "Specific"
+    )
+  ) %>%
+  dplyr::filter(
+    !is.na(miRNA),
+    Classification %in% c("General", "Intermediate", "Specific")
+  ) %>%
+  dplyr::distinct()
+
+# Create a mapping from individual miRNA members to their original family group
+family_member_mapping <- family_classification %>%
+  dplyr::transmute(
+    miRNA_group = miRNA,
+    miRNA = stringr::str_split(miRNA, "/")
+  ) %>%
+  tidyr::unnest_longer(miRNA) %>%
+  dplyr::mutate(
+    miRNA = stringr::str_extract(stringr::str_trim(miRNA), "miR[0-9]+")
+  ) %>%
+  dplyr::filter(!is.na(miRNA)) %>%
+  dplyr::distinct(miRNA, miRNA_group)
+
+# Check that each individual miRNA belongs to only one canonical group
+if (anyDuplicated(family_member_mapping$miRNA)) {
+  stop("A miRNA member belongs to multiple canonical family groups.")
+}
+
+```
+
+
+# 3. Loading psRNATarget Predictions
+
+```{r 03-load-targets}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Discover psRNATarget files and select study species
+# ─────────────────────────────────────────────────────────────────────────────
+
+psrna_files <- tibble::tibble(
+  psrna_path = list.files(psrnatarget_dir_path, pattern = "\\.tsv$", full.names = TRUE)
+) %>%
+  dplyr::mutate(
+    Species = stringr::str_extract(basename(psrna_path), "^[A-Z][a-z]+_[a-z]+")
+  ) %>%
+  dplyr::filter(!is.na(Species))
+
+if (!is.null(selected_species)) {
+  psrna_files <- psrna_files %>%
+    dplyr::filter(Species %in% selected_species)
+}
+
+if (nrow(psrna_files) == 0L) {
+  stop("No psRNATarget input files found for the selected species.")
+}
+
+# Avoid silently combining different prediction jobs for one species
+if (anyDuplicated(psrna_files$Species)) {
+  stop("Multiple psRNATarget files found for a species. Select one file per species.")
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Load predictions and retain unique family-transcript pairs
+# ─────────────────────────────────────────────────────────────────────────────
+
+psrna_pairs <- dplyr::bind_rows(lapply(seq_len(nrow(psrna_files)), function(i) {
+
+  # The species prefix is not used for joining: the numeric family is extracted below
+  df <- validation_read_psrna(
+    path = psrna_files$psrna_path[i],
+    species_prefix = "unknown",
+    max_expectation = max_expectation
+  )
+
+  df %>%
+    dplyr::transmute(
+      Species = psrna_files$Species[i],
+      miRNA = stringr::str_extract(mir_family, "miR[0-9]+"),
+      Target_ID = stringr::str_trim(`Target_Acc.`)
+    ) %>%
+    dplyr::filter(!is.na(miRNA), !is.na(Target_ID), nzchar(Target_ID)) %>%
+    dplyr::distinct(Species, miRNA, Target_ID)
+
+}))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Harmonize miRNA families with the original classification
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Assign individual miRNAs to their canonical family groups
+psrna_pairs <- psrna_pairs %>%
+  dplyr::left_join(
+    family_member_mapping,
+    by = "miRNA"
+  ) %>%
+  dplyr::mutate(
+    miRNA = dplyr::coalesce(miRNA_group, miRNA)
+  ) %>%
+  dplyr::select(-miRNA_group) %>%
+  dplyr::distinct(Species, miRNA, Target_ID)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Map target transcripts to gene identifiers using cDNA FASTA headers
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Build the transcript-to-gene dictionary for each selected species
+cdna_gene_mapping <- dplyr::bind_rows(lapply(unique(psrna_pairs$Species), function(species) {
+
+  # Reuse the species-specific cDNA parser from the supporting analyses
+  cdna_tbl <- parse_cdna_headers(
+    dir_path = cdna_dir_path,
+    species_key = species
+  )
+
+  # Skip species without available cDNA annotations
+  if (is.null(cdna_tbl) || nrow(cdna_tbl) == 0L) {
+    message("Skipping species without cDNA annotations: ", species)
+    return(NULL)
+  }
+
+  # Apply the same transcript-version normalization used in the GO analysis
+  cdna_tbl %>%
+    dplyr::transmute(
+      Species = species,
+      Transcript_ID_norm = normalize_ver(transcript_id),
+      Gene_ID = gene
+    ) %>%
+    dplyr::filter(!is.na(Transcript_ID_norm), nzchar(Transcript_ID_norm),
+                  !is.na(Gene_ID), nzchar(Gene_ID)) %>%
+    dplyr::distinct()
+
+}))
+
+# Retain only species with available transcript-to-gene mappings
+psrna_pairs <- psrna_pairs %>%
+  dplyr::filter(Species %in% unique(cdna_gene_mapping$Species))
+
+# Stop if one normalized transcript maps to different gene identifiers
+ambiguous_mappings <- cdna_gene_mapping %>%
+  dplyr::count(Species, Transcript_ID_norm, name = "n_genes") %>%
+  dplyr::filter(n_genes > 1L)
+
+if (nrow(ambiguous_mappings) > 0L) {
+  stop("Ambiguous transcript-to-gene mappings detected after ID normalization.")
+}
+
+# Join predicted targets to their corresponding genes
+psrna_gene_mapping <- psrna_pairs %>%
+  dplyr::mutate(Transcript_ID_norm = normalize_ver(Target_ID)) %>%
+  dplyr::left_join(cdna_gene_mapping, by = c("Species", "Transcript_ID_norm"))
+
+# Keep an explicit report of transcripts without gene-level annotation
+unmapped_transcripts <- psrna_gene_mapping %>%
+  dplyr::filter(is.na(Gene_ID)) %>%
+  dplyr::distinct(Species, miRNA, Target_ID)
+
+message("Predicted family-transcript pairs without a gene ID: ", nrow(unmapped_transcripts))
+
+# Count each gene only once per miRNA family and species
+psrna_gene_pairs <- psrna_gene_mapping %>%
+  dplyr::filter(!is.na(Gene_ID)) %>%
+  dplyr::distinct(Species, miRNA, Gene_ID)
+
+```
+
+
+# 4. Number of Target Genes per miRNA Family
+
+```{r 04-count-targets}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Count unique predicted target genes per family and species
+# ─────────────────────────────────────────────────────────────────────────────
+
+family_targets <- psrna_gene_pairs %>%
+  dplyr::count(Species, miRNA, name = "n_targets") %>%
+  dplyr::left_join(family_classification, by = "miRNA") %>%
+  dplyr::mutate(Classification = factor(Classification, levels = class_levels)) %>%
+  dplyr::arrange(Species, Classification, dplyr::desc(n_targets), miRNA)
+
+# Report families without a classification (excluded from group comparison)
+unclassified_families <- family_targets %>%
+  dplyr::filter(is.na(Classification))
+
+message("Unclassified species-family combinations: ", nrow(unclassified_families))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Summarize target counts by miRNA generality class
+# ─────────────────────────────────────────────────────────────────────────────
+
+class_target_summary <- family_targets %>%
+  dplyr::filter(!is.na(Classification)) %>%
+  dplyr::group_by(Species, Classification) %>%
+  dplyr::summarise(
+    n_families = dplyr::n(),
+    mean_targets = mean(n_targets),
+    median_targets = median(n_targets),
+    sd_targets = if (dplyr::n() > 1L) sd(n_targets) else NA_real_,
+    min_targets = min(n_targets),
+    max_targets = max(n_targets),
+    .groups = "drop"
+  )
+
+print(family_targets)
+print(class_target_summary)
+
+```
+
+
+# 5. Cross-Species Summary of Predicted Target Genes
+
+```{r 05-cross-species-summary}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Calculate median target counts per miRNA family across species
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Summarize target counts across all available species
+family_targets_cross_species <- family_targets %>%
+  dplyr::filter(!is.na(Classification)) %>%
+  dplyr::group_by(miRNA, Classification) %>%
+  dplyr::summarise(
+    n_species = dplyr::n_distinct(Species),
+    median_targets = median(n_targets),
+    mean_targets = mean(n_targets),
+    min_targets = min(n_targets),
+    max_targets = max(n_targets),
+    .groups = "drop"
+  ) %>%
+  dplyr::arrange(Classification, dplyr::desc(median_targets))
+
+# Display cross-species summary
+print(family_targets_cross_species)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Summarize median target counts by generality class
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Calculate summary statistics for each classification group
+class_targets_cross_species <- family_targets_cross_species %>%
+  dplyr::rename(family_median_targets = median_targets) %>%
+  dplyr::group_by(Classification) %>%
+  dplyr::summarise(
+    n_families = dplyr::n(),
+    median_targets = median(family_median_targets),
+    mean_targets = mean(family_median_targets),
+    sd_targets = if (dplyr::n() > 1L) sd(family_median_targets) else NA_real_,
+    .groups = "drop"
+  )
+
+# Display group-level summary
+print(class_targets_cross_species)
+
+```
+
+
+# 6. Visualization of Cross-Species Target Gene Counts
+
+```{r 06-target-plots}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare cross-species plotting data
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define generality class colors
+class_colors <- c(
+  General = "#af82e0",
+  Intermediate = "#e082b5",
+  Specific = "#56b5bc"
+)
+
+# Prepare plotting data
+plot_data <- family_targets_cross_species
+
+# Calculate the number of miRNA families per group
+group_sizes <- plot_data %>%
+  dplyr::count(Classification, name = "n_families")
+
+# Define class labels with group sizes
+class_labels <- stats::setNames(
+  paste0(
+    as.character(group_sizes$Classification),
+    "\n(n = ", group_sizes$n_families, ")"
+  ),
+  as.character(group_sizes$Classification)
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Plot median target counts per miRNA family across species
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Display cross-species target count distributions
+plot_target_distribution <- ggplot(
+  plot_data,
+  aes(
+    x = Classification,
+    y = median_targets,
+    fill = Classification
+  )
+) +
+  geom_jitter(
+    aes(color = Classification),
+    width = 0.18,
+    height = 0,
+    size = 2,
+    alpha = 0.75
+  ) +
+  geom_boxplot(
+    width = 0.45,
+    alpha = 0.25,
+    outlier.shape = NA,
+    linewidth = 0.6,
+    color = "grey30"
+  ) +
+  scale_fill_manual(
+    values = class_colors,
+    drop = FALSE
+  ) +
+  scale_color_manual(
+    values = class_colors,
+    drop = FALSE
+  ) +
+  scale_x_discrete(
+    labels = class_labels
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0.02, 0.08))
+  ) +
+  labs(
+    x = NULL,
+    y = "Median number of predicted target genes per miRNA family across species"
+  ) +
+  theme_classic(base_size = 13) +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(size = 12, face = "bold"),
+    axis.text.y = element_text(size = 11),
+    axis.title.y = element_text(size = 12)
+  )
+
+# Display plot
+print(plot_target_distribution)
+
+```
+
+
+# 7. Data Export for Manuscript Preparation
+
+```{r 07-target-export}
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 1) Prepare Table 1: Predicted target genes per miRNA family across species
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Calculate cross-species median absolute deviation for each miRNA family
+family_targets_mad <- family_targets %>%
+  dplyr::filter(!is.na(Classification)) %>%
+  dplyr::group_by(miRNA, Classification) %>%
+  dplyr::summarise(
+    mad_targets = stats::mad(n_targets, constant = 1),
+    .groups = "drop"
+  )
+
+# Prepare family-level summary table
+family_targets_table <- family_targets_cross_species %>%
+  dplyr::left_join(
+    family_targets_mad,
+    by = c("miRNA", "Classification")
+  ) %>%
+  dplyr::transmute(
+    `miRNA family` = miRNA,
+    Classification = as.character(Classification),
+    `Number of species` = n_species,
+    `Median target genes` = median_targets,
+    `MAD target genes` = mad_targets,
+    `Mean target genes` = mean_targets,
+    `Minimum target genes` = min_targets,
+    `Maximum target genes` = max_targets
+  ) %>%
+  dplyr::arrange(
+    factor(Classification, levels = c("General", "Intermediate", "Specific")),
+    dplyr::desc(`Median target genes`)
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Prepare Table 2: Target gene counts by miRNA generality class
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Summarize family-level medians and species coverage by classification
+class_targets_table <- family_targets_cross_species %>%
+  dplyr::rename(family_median_targets = median_targets) %>%
+  dplyr::group_by(Classification) %>%
+  dplyr::summarise(
+    n_families = dplyr::n(),
+    median_targets = median(family_median_targets),
+    mad_targets = stats::mad(family_median_targets, constant = 1),
+    mean_targets = mean(family_median_targets),
+    q1_targets = as.numeric(stats::quantile(family_median_targets, 0.25)),
+    q3_targets = as.numeric(stats::quantile(family_median_targets, 0.75)),
+    min_targets = min(family_median_targets),
+    max_targets = max(family_median_targets),
+    median_species = median(n_species),
+    min_species = min(n_species),
+    max_species = max(n_species),
+    .groups = "drop"
+  ) %>%
+  dplyr::transmute(
+    Classification = as.character(Classification),
+    `Number of families` = n_families,
+    `Median target genes` = median_targets,
+    `MAD target genes` = mad_targets,
+    `Mean target genes` = mean_targets,
+    `Q1 target genes` = q1_targets,
+    `Q3 target genes` = q3_targets,
+    `Minimum target genes` = min_targets,
+    `Maximum target genes` = max_targets,
+    `Median number of species` = median_species,
+    `Minimum number of species` = min_species,
+    `Maximum number of species` = max_species
+  )
+
+
+# Display tables
+print(family_targets_table)
+print(class_targets_table)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Export supplementary tables to separate Excel files
+# ─────────────────────────────────────────────────────────────────────────────
+
+if (export_results) {
+
+  # Export Table 1: Target genes per miRNA family
+  writexl::write_xlsx(
+    family_targets_table,
+    path = file.path(
+      odir_target_counts_tables,
+      "01-miRNA_target_genes_per_family_across_species.xlsx"
+    )
+  )
+
+  # Export Table 2: Summary by generality classification
+  writexl::write_xlsx(
+    class_targets_table,
+    path = file.path(
+      odir_target_counts_tables,
+      "02-miRNA_target_genes_by_generality_class.xlsx"
+    )
+  )
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 4) Export cross-species target gene distribution figure
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Export boxplot with individual miRNA family observations
+  ggplot2::ggsave(
+    filename = file.path(
+      odir_target_counts_figures,
+      "01-miRNA_target_genes_distribution_across_species.pdf"
+    ),
+    plot = plot_target_distribution,
+    width = 8,
+    height = 6
+  )
+
+}
+```

@@ -5,6 +5,7 @@ date: "2025-07-02"
 output: html_document
 ---
 
+
 # 1. Environment Setup and Dependencies
 
 ```{r setup, include=FALSE}
@@ -1154,26 +1155,26 @@ df_boxplot_drri_famspec_module <- df_boxplot_drri_famspec_base %>%
 
 # 4.1) Networks
 # ─────────────────────────────────────────────────────────────────────────────
-write_xlsx(nodes_famSpec_table_paper, path = paste0(paper_out_dir, "/11-FamSpec_network_nodes.xlsx"))
-write_xlsx(edges_famSpec_table_paper, path = paste0(paper_out_dir, "/11-FamSpec_network_edges.xlsx"))
-write_xlsx(nodes_generalist_table_paper, path = paste0(paper_out_dir, "/12-Generalist_network_nodes.xlsx"))
-write_xlsx(edges_generalist_table_paper, path = paste0(paper_out_dir, "/12-Generalist_network_edges.xlsx"))
-write_xlsx(nodes_intermediate_table_paper, path = paste0(paper_out_dir, "/13-Intermediate_network_nodes.xlsx"))
-write_xlsx(edges_intermediate_table_paper, path = paste0(paper_out_dir, "/13-Intermediate_network_edges.xlsx"))
+write_xlsx(nodes_famSpec_table_paper, path = paste0(paper_out_dir, "/14-FamSpec_network_nodes.xlsx"))
+write_xlsx(edges_famSpec_table_paper, path = paste0(paper_out_dir, "/14-FamSpec_network_edges.xlsx"))
+write_xlsx(nodes_generalist_table_paper, path = paste0(paper_out_dir, "/15-Generalist_network_nodes.xlsx"))
+write_xlsx(edges_generalist_table_paper, path = paste0(paper_out_dir, "/15-Generalist_network_edges.xlsx"))
+write_xlsx(nodes_intermediate_table_paper, path = paste0(paper_out_dir, "/16-Intermediate_network_nodes.xlsx"))
+write_xlsx(edges_intermediate_table_paper, path = paste0(paper_out_dir, "/16-Intermediate_network_edges.xlsx"))
 
 # 4.2) Boxplots
 # ─────────────────────────────────────────────────────────────────────────────
-write_xlsx(df_boxplot_orth_famspec_domain, path = paste0(paper_out_dir, "/14-FamSpec_boxplot_orthology_domains.xlsx"))
-write_xlsx(df_boxplot_orth_famspec_module, path = paste0(paper_out_dir, "/14-FamSpec_boxplot_orthology_modules.xlsx"))
-write_xlsx(df_boxplot_drri_famspec_domain, path = paste0(paper_out_dir, "/14-FamSpec_boxplot_DRRI_domains.xlsx"))
-write_xlsx(df_boxplot_drri_famspec_module, path = paste0(paper_out_dir, "/14-FamSpec_boxplot_DRRI_modules.xlsx"))
-write_xlsx(df_boxplot_orth_generalist_domain, path = paste0(paper_out_dir, "/15-Generalist_boxplot_orthology_domains.xlsx"))
-write_xlsx(df_boxplot_orth_generalist_module, path = paste0(paper_out_dir, "/15-Generalist_boxplot_orthology_modules.xlsx"))
-write_xlsx(df_boxplot_drri_generalist_domain, path = paste0(paper_out_dir, "/15-Generalist_boxplot_DRRI_domains.xlsx"))
-write_xlsx(df_boxplot_drri_generalist_module, path = paste0(paper_out_dir, "/15-Generalist_boxplot_DRRI_modules.xlsx"))
-write_xlsx(df_boxplot_orth_intermediate_domain, path = paste0(paper_out_dir, "/16-Intermediate_boxplot_orthology_domains.xlsx"))
-write_xlsx(df_boxplot_orth_intermediate_module, path = paste0(paper_out_dir, "/16-Intermediate_boxplot_orthology_modules.xlsx"))
-write_xlsx(df_boxplot_drri_intermediate_domain, path = paste0(paper_out_dir, "/16-Intermediate_boxplot_DRRI_domains.xlsx"))
-write_xlsx(df_boxplot_drri_intermediate_module, path = paste0(paper_out_dir, "/16-Intermediate_boxplot_DRRI_modules.xlsx"))
+write_xlsx(df_boxplot_orth_famspec_domain, path = paste0(paper_out_dir, "/17-FamSpec_boxplot_orthology_domains.xlsx"))
+write_xlsx(df_boxplot_orth_famspec_module, path = paste0(paper_out_dir, "/17-FamSpec_boxplot_orthology_modules.xlsx"))
+write_xlsx(df_boxplot_drri_famspec_domain, path = paste0(paper_out_dir, "/17-FamSpec_boxplot_DRRI_domains.xlsx"))
+write_xlsx(df_boxplot_drri_famspec_module, path = paste0(paper_out_dir, "/17-FamSpec_boxplot_DRRI_modules.xlsx"))
+write_xlsx(df_boxplot_orth_generalist_domain, path = paste0(paper_out_dir, "/18-Generalist_boxplot_orthology_domains.xlsx"))
+write_xlsx(df_boxplot_orth_generalist_module, path = paste0(paper_out_dir, "/18-Generalist_boxplot_orthology_modules.xlsx"))
+write_xlsx(df_boxplot_drri_generalist_domain, path = paste0(paper_out_dir, "/18-Generalist_boxplot_DRRI_domains.xlsx"))
+write_xlsx(df_boxplot_drri_generalist_module, path = paste0(paper_out_dir, "/18-Generalist_boxplot_DRRI_modules.xlsx"))
+write_xlsx(df_boxplot_orth_intermediate_domain, path = paste0(paper_out_dir, "/19-Intermediate_boxplot_orthology_domains.xlsx"))
+write_xlsx(df_boxplot_orth_intermediate_module, path = paste0(paper_out_dir, "/19-Intermediate_boxplot_orthology_modules.xlsx"))
+write_xlsx(df_boxplot_drri_intermediate_domain, path = paste0(paper_out_dir, "/19-Intermediate_boxplot_DRRI_domains.xlsx"))
+write_xlsx(df_boxplot_drri_intermediate_module, path = paste0(paper_out_dir, "/19-Intermediate_boxplot_DRRI_modules.xlsx"))
 
 ```

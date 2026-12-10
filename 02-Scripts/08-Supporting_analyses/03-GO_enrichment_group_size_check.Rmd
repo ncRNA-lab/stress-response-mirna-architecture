@@ -1,0 +1,589 @@
+---
+title: "GO enrichment and robustness assessment of miRNA target functions"
+author: "antoglz"
+date: "2026-11-23"
+output: html_document
+---
+
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load required libraries (suppressing startup messages)
+suppressPackageStartupMessages({
+  library(here)
+  library(dplyr)
+  library(tidyr)
+  library(tibble)
+  library(purrr)
+  library(ggplot2)
+  library(colorspace)
+  library(scales)
+  library(grid)
+  library(pheatmap)
+})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Import centralized configuration and supporting analysis functions
+source(here::here("02-Scripts", "R", "00-Config_supporting_analyses.R"))
+source(here::here("02-Scripts", "R", "03-Functions_supporting_analyses.R"))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Analysis parameters
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define the minimum number of DE miRNA families per stress event
+THR_MIN_FAMILIES <- 10
+
+# Define the color palette for the three generality classes
+# (General, Intermediate, Specific)
+colors_v <- c("#af82e0", "#e082b5", "#56b5bc")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Create the output directory
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define output directories
+output_dirs <- c(
+  supporting_output_dir,
+  odir_go_enrichment,
+  odir_go_enrichment_tables,
+  odir_go_enrichment_figures
+)
+
+# Create output directories if necessary
+invisible(
+  lapply(
+    output_dirs,
+    dir.create,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+)
+
+# Verify that all output directories exist
+missing_output_dirs <- output_dirs[!dir.exists(output_dirs)]
+
+if (length(missing_output_dirs) > 0L) {
+  stop(
+    "Unable to create supporting analysis output directories:\n",
+    paste(missing_output_dirs, collapse = "\n"),
+    call. = FALSE
+  )
+}
+
+```
+
+
+# 2. Input Data Preparation
+
+```{r input-data-preparation}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Generate the filtered miRNA presence/absence matrix
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create a filtered binary matrix (miRNA families x stress events)
+binary_matrix <- generate_binary_matrix(
+  pre_abs_table_path = original_pre_abs_table_path,
+  min_families = THR_MIN_FAMILIES
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Load species metadata
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Load species information
+sp_names <- read.csv(
+  species_name_path,
+  sep = ";",
+  header = TRUE,
+  check.names = FALSE
+)
+
+# Assign standardized column names
+colnames(sp_names) <- c(
+  "Species_id",
+  "Species",
+  "Species_category",
+  "Species_classification",
+  "Species_family"
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Load the main study checkpoint
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Load the species and stress metadata checkpoint
+info_table_summary <- readRDS(info_table_summary_path)
+
+```
+
+
+# 3. miRNA Family Generality Classification
+
+```{r mirna-generality-classification, message=FALSE, echo=FALSE}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Run miRNA family classification 
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Classify miRNA families based on how broadly they respond across species and stresses.
+# The input is the binary presence/absence matrix (rows = families; cols = stress events).
+# When clustering = TRUE, class labels are derived from hierarchical clustering of
+# the (species proportion, stress proportion) indices.
+miRNA_class_list <- miRNAs_classification(
+  pre_abs_table   = binary_matrix,
+  save_table_dir  = NULL,
+  save_plot_dir   = NULL,
+  col             = colors_v,
+  clustering      = TRUE
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Display the results
+# ─────────────────────────────────────────────────────────────────────────────
+miRNA_class_list$table
+print(miRNA_class_list$plot)
+
+```
+
+
+# 4. Functional profiling of miRNA clusters using GO enrichment of predicted targets
+
+```{r biological_differencies}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Run cross-species GO BP enrichment
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Perform GO enrichment of predicted miRNA targets per species and miRNA cluster.
+# Results are globally harmonized by GO semantic similarity (Wang) and optionally
+# collapsed to reduce redundancy within each Species × Cluster.
+miRNA_targets_go_enrichment_results_original <- miRNA_targets_go_enrichment(
+  input_directory_path       = psrnatarget_dir_path,
+  go_terms_dir               = go_dir_path,
+  cDNA_dir_for_universe      = cdna_dir_path,
+  miRNA_generality_df        = miRNA_class_list$table,
+  output_directory           = NULL,
+  output_prefix              = "",
+  wang_cutoff                = 0.5,
+  p_adj_cutoff               = 0.05,
+  collapse_within_cluster    = TRUE,
+  use_all_cdna_as_universe   = FALSE,
+  colors_v                   = colors_v,
+  subsampling = FALSE
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Extract output tables
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Raw enrichment results per species (before global relabeling/collapsing)
+per_species_raw <- miRNA_targets_go_enrichment_results_original$Tables$per_species_raw
+
+# Results with GO terms relabeled to global semantic representatives
+relabeled <- miRNA_targets_go_enrichment_results_original$Tables$relabeled
+
+# Redundant terms collapsed within each Species × Cluster (representative kept)
+collapsed_within_cluster <- miRNA_targets_go_enrichment_results_original$Tables$collapsed_within_cluster
+
+# Mapping from original GO IDs to representative GO IDs
+term2rep <- miRNA_targets_go_enrichment_results_original$Tables$term2rep
+
+# GOSemSim semantic data object used for BP/Wang similarity
+semBP <- miRNA_targets_go_enrichment_results_original$Tables$semBP
+
+# Combined annotation database used to build semantic similarity
+anno_all_combined <- miRNA_targets_go_enrichment_results_original$Tables$anno_all_combined
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Display output plots
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Radar plot: prevalence of representative GO terms across clusters (summary)
+radar <- miRNA_targets_go_enrichment_results_original$Plots$radar
+
+# Bubble plot: term-by-(species×cluster) matrix with effect size and significance
+bubble <- miRNA_targets_go_enrichment_results_original$Plots$bubble
+
+# Print plots to the current device
+radar
+bubble
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) GO enrichment robustness assessment by subsampling
+# ─────────────────────────────────────────────────────────────────────────────
+
+# With subsampling
+miRNA_targets_go_enrichment_results_subsampling <- miRNA_targets_go_enrichment(
+  input_directory_path       = psrnatarget_dir_path,
+  go_terms_dir               = go_dir_path,
+  cDNA_dir_for_universe      = cdna_dir_path,
+  miRNA_generality_df        = miRNA_class_list$table,
+  output_directory           = NULL,
+  output_prefix              = "",
+  wang_cutoff                = 0.5,
+  p_adj_cutoff               = 0.05,
+  collapse_within_cluster    = TRUE,
+  use_all_cdna_as_universe = FALSE,
+  subsampling = TRUE,
+  n_iter = 1000,
+  master_seed = 123,
+  original_term2rep = term2rep # Esto es del análisis anterior (mantememos los mismos términos GO)
+)
+
+```
+
+
+## 5. GO Enrichment Robustness Assessment
+
+```{r subsampling-species-coverage}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare original and subsampling results
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retrieve subsampling results
+tabs <- miRNA_targets_go_enrichment_results_subsampling$Tables
+sub <- tabs$collapsed_within_cluster
+
+# Retrieve original enrichment results
+orig <- miRNA_targets_go_enrichment_results_original$Tables$collapsed_within_cluster %>%
+  distinct(SpeciesKey, Cluster, ID, Description)
+
+# Define miRNA classification groups
+cl <- c("General", "Intermediate", "Specific")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Identify species represented in each analysis
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Species with significant GO enrichment in the original analysis
+sp_orig <- unique(orig$SpeciesKey)
+
+# Species with significant GO enrichment in the subsampling analysis
+sp_sub <- unique(sub$SpeciesKey)
+
+# Species for which subsampling was performed
+sp_ran <- unique(tabs$iteration_meta$Species)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Compare species coverage between analyses
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Classify species according to their presence in each analysis
+species_status <- tibble(
+  Species = union(union(sp_orig, sp_sub), sp_ran)
+) %>%
+  mutate(
+    status = case_when(
+      Species %in% sp_orig & Species %in% sp_sub ~
+        "kept",
+
+      Species %in% sp_orig & !(Species %in% sp_ran) ~
+        "lost: skipped (subsampling not applicable)",
+
+      Species %in% sp_orig ~
+        "lost: ran, no significant terms",
+
+      Species %in% sp_sub ~
+        "new: results only with subsampling",
+
+      TRUE ~
+        "no results in either"
+    )
+  )
+
+# Display species coverage
+print(species_status)
+
+```
+
+
+## 6. Conservation of original GO terms in Specific miRNA families
+
+```{r go-term-conservation-bubble}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Calculate GO term conservation across subsampling iterations
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retain originally enriched GO terms in Specific miRNA families
+# for species where subsampling was performed
+cons_specific <- orig %>%
+  filter(
+    SpeciesKey %in% sp_ran,
+    Cluster == "Specific"
+  ) %>%
+  left_join(
+    select(
+      tabs$species_term_robustness,
+      SpeciesKey,
+      Cluster,
+      ID,
+      frac_iter_sig
+    ),
+    by = c("SpeciesKey", "Cluster", "ID")
+  ) %>%
+  mutate(
+    # Terms never significant during subsampling receive a frequency of zero
+    frac_iter_sig = coalesce(frac_iter_sig, 0)
+  )
+
+# Convert percentages to fractions if necessary
+if (nrow(cons_specific) > 0 &&
+    max(cons_specific$frac_iter_sig, na.rm = TRUE) > 1) {
+
+  cons_specific <- cons_specific %>%
+    mutate(frac_iter_sig = frac_iter_sig / 100)
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Assign bubble colors and percentage labels
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Use the Specific miRNA color from the palette defined in setup
+specific_color <- colors_v[3]
+
+# Generate color intensities and percentage labels
+cons_specific <- cons_specific %>%
+  mutate(
+    bubble_col = vapply(
+      frac_iter_sig,
+      make_cluster_col,
+      character(1),
+      base_col = specific_color
+    ),
+
+    label_txt = scales::percent(
+      frac_iter_sig,
+      accuracy = 1
+    )
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Visualize GO term conservation
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Plot conservation of originally enriched GO terms in Specific miRNAs
+p_bubble_specific <- ggplot(
+  cons_specific,
+  aes(x = SpeciesKey, y = Description)
+) +
+
+  # Bubbles
+  geom_point(
+    aes(
+      size = frac_iter_sig,
+      colour = bubble_col
+    ),
+    shape = 16,
+    alpha = 1
+  ) +
+
+  # Percentage labels
+  geom_text(
+    aes(label = label_txt),
+    colour = "black",
+    size = 2.5
+  ) +
+
+  # Use the precomputed color gradient
+  scale_colour_identity() +
+
+  # Slightly increase bubble size differences
+  scale_size_continuous(
+    range = c(4, 17),
+    limits = c(0, 1),
+    breaks = c(0.25, 0.50, 0.75, 1),
+    labels = scales::label_percent(),
+    name = "Fraction of\nsubsamples"
+  ) +
+
+  labs(
+    x = NULL,
+    y = NULL,
+    caption = paste0(
+      "Only terms originally enriched in Specific miRNA families; ",
+      "% = iterations where enrichment remains significant."
+    )
+  ) +
+
+  theme_minimal(base_size = 11) +
+
+  theme(
+    # X-axis labels
+    axis.text.x = element_text(
+      angle = 90,
+      vjust = 0.5,
+      hjust = 1,
+      size = 9
+    ),
+
+    # Y-axis labels
+    axis.text.y = element_text(size = 9),
+
+    # Remove external borders
+    panel.border = element_blank(),
+    axis.line = element_blank(),
+    axis.ticks = element_blank(),
+
+    # Internal reference grid
+    panel.grid.major.x = element_line(
+      colour = "grey88",
+      linewidth = 0.3
+    ),
+
+    panel.grid.major.y = element_line(
+      colour = "grey88",
+      linewidth = 0.3
+    ),
+
+    panel.grid.minor = element_blank(),
+
+    # Legend
+    legend.position = "right",
+    legend.key = element_blank(),
+
+    # Margins
+    plot.margin = margin(15, 15, 15, 15)
+  )
+
+# Display the GO term conservation plot
+print(p_bubble_specific)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Export GO term conservation figure
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the output directory if necessary
+dir.create(
+  odir_go_enrichment_figures,
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+# Save the Specific miRNA GO term conservation bubble plot as PDF
+ggsave(
+  filename = file.path(
+    odir_go_enrichment_figures,
+    "Specific_GO_term_conservation_bubble_plot.pdf"
+  ),
+  plot = p_bubble_specific,
+  device = "pdf",
+  width = 12,
+  height = 8,
+  units = "in",
+  bg = "white"
+)
+
+```
+
+
+# 7. Export of GO Subsampling Results
+
+```{r go-subsampling-tables-export}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare output directory
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the output directory if necessary
+dir.create(
+  odir_go_enrichment_tables,
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Export GO term robustness in Specific miRNA families
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Summarize significant GO enrichment across subsampling iterations
+# considering only Specific miRNA families
+go_term_robustness_table <- tabs$species_term_robustness %>%
+  filter(Cluster == "Specific") %>%
+  transmute(
+    Species = SpeciesKey,
+    GO_ID = ID,
+    GO_Term = Description,
+    Significant_Iterations = n_iter_sig,
+    Robustness_Percent = round(100 * frac_iter_sig, 2)
+  ) %>%
+  arrange(
+    Species,
+    desc(Robustness_Percent),
+    GO_ID
+  )
+
+# Export GO term robustness
+writexl::write_xlsx(
+  go_term_robustness_table,
+  path = file.path(
+    odir_go_enrichment_tables,
+    "GO_term_robustness.xlsx"
+  )
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Export conservation of original Specific GO terms
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retain originally enriched GO terms, including those with 0% conservation
+specific_go_conservation_table <- cons_specific %>%
+  transmute(
+    Species = SpeciesKey,
+    GO_ID = ID,
+    GO_Term = Description,
+    Conservation_Percent = round(100 * frac_iter_sig, 2)
+  ) %>%
+  arrange(
+    Species,
+    desc(Conservation_Percent),
+    GO_ID
+  )
+
+# Export Specific GO term conservation
+writexl::write_xlsx(
+  specific_go_conservation_table,
+  path = file.path(
+    odir_go_enrichment_tables,
+    "Specific_GO_conservation.xlsx"
+  )
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Confirm exported tables
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Display the generated Excel filenames
+print(c(
+  file.path(odir_go_enrichment_tables, "GO_term_robustness.xlsx"),
+  file.path(odir_go_enrichment_tables, "Specific_GO_conservation.xlsx")
+))
+
+```

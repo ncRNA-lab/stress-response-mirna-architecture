@@ -1,0 +1,868 @@
+---
+title: "Relationships between miRNA annotation richness, stress-event sampling and identified miRNA families"
+author: "antoglz"
+date: "2026-11-23"
+output: html_document
+---
+
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings and dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load required libraries
+suppressPackageStartupMessages({
+  library(here)
+  library(dplyr)
+  library(tidyr)
+  library(tibble)
+  library(purrr)
+  library(stringr)
+  library(readr)
+  library(ggplot2)
+})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import centralized configuration and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Import centralized configuration and supporting analysis functions
+source(here::here("02-Scripts", "R", "00-Config_supporting_analyses.R"))
+source(here::here("02-Scripts", "R", "03-Functions_supporting_analyses.R"))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Analysis parameters
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define the minimum number of differentially expressed miRNA families
+# required to retain a stress event
+thr_min_families <- 10
+
+# Define the correlation method
+correlation_method <- "pearson"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Create the output directory
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define output directories
+output_dirs <- c(
+  supporting_output_dir,
+  odir_mirna_correlations,
+  odir_mirna_correlations_tables,
+  odir_mirna_correlations_figures
+)
+
+# Create output directories if necessary
+invisible(
+  lapply(
+    output_dirs,
+    dir.create,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+)
+
+# Verify that all output directories exist
+missing_output_dirs <- output_dirs[!dir.exists(output_dirs)]
+
+if (length(missing_output_dirs) > 0L) {
+  stop(
+    "Unable to create supporting analysis output directories:\n",
+    paste(missing_output_dirs, collapse = "\n"),
+    call. = FALSE
+  )
+}
+
+```
+
+
+# 2. Input Data Preparation
+
+```{r input-data-preparation}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Validate required input files
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define the input files required for the correlation analysis
+required_input_files <- c(
+  original_pre_abs_table_path,
+  species_name_path,
+  info_table_summary_path,
+  original_pipeline_summary_path,
+  mirbase_fasta_file,
+  pmiren_fasta_file,
+  srnaanno_fasta_file
+)
+
+# Identify missing input files
+missing_input_files <- required_input_files[
+  !file.exists(required_input_files)
+]
+
+# Stop if any required input file is missing
+if (length(missing_input_files) > 0L) {
+  stop(
+    "Missing correlation analysis input files:\n",
+    paste(missing_input_files, collapse = "\n")
+  )
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Load and filter the miRNA presence/absence matrix
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generate the binary matrix retaining stress events with at least
+# the minimum number of differentially expressed miRNA families
+binary_matrix <- generate_binary_matrix(
+  pre_abs_table_path = original_pre_abs_table_path,
+  min_families = thr_min_families
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Load species metadata
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Load species identifiers and taxonomic classifications
+sp_names <- read.csv(
+  species_name_path,
+  sep = ";",
+  header = TRUE,
+  check.names = FALSE
+)
+
+# Assign standardized species metadata column names
+colnames(sp_names) <- c(
+  "Species_id",
+  "Species",
+  "Species_category",
+  "Species_classification",
+  "Species_family"
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Load the data overview checkpoint
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retrieve metadata associated with the analyzed stress events
+info_table_summary <- readRDS(
+  info_table_summary_path
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Load miRdeX workflow summary
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retrieve the annotation database used for each species
+mirdex_summary <- readr::read_tsv(
+  original_pipeline_summary_path,
+  show_col_types = FALSE
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Validate loaded data
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Verify that the binary matrix contains miRNA families and stress events
+stopifnot(
+  nrow(binary_matrix) > 0,
+  ncol(binary_matrix) > 0
+)
+
+# Verify the required columns in the species metadata
+stopifnot(
+  all(
+    c("Species_id", "Species", "Species_family") %in%
+      colnames(sp_names)
+  )
+)
+
+# Verify the required columns in the data overview checkpoint
+stopifnot(
+  all(
+    c("Id", "Species", "Species_id", "Species_family") %in%
+      colnames(info_table_summary)
+  )
+)
+
+# Verify the required columns in the miRdeX workflow summary
+stopifnot(
+  all(
+    c("species", "database") %in%
+      colnames(mirdex_summary)
+  )
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7) Summarize loaded input data
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Report the number of miRNA families and retained stress events
+message(
+  "Binary matrix: ",
+  nrow(binary_matrix),
+  " miRNA families x ",
+  ncol(binary_matrix),
+  " stress events"
+)
+
+# Report the number of species represented in the metadata
+message(
+  "Species metadata: ",
+  n_distinct(sp_names$Species),
+  " species"
+)
+
+# Report the number of species represented in the miRdeX summary
+message(
+  "miRdeX workflow summary: ",
+  n_distinct(mirdex_summary$species),
+  " species"
+)
+
+```
+
+
+# 3. Prepare Analysis Dataframes
+
+```{r prepare-analysis-dataframes}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare study miRNA data
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Identify the species associated with each retained stress event
+event_metadata <- info_table_summary %>%
+  mutate(Id = as.character(Id)) %>%
+  filter(Id %in% colnames(binary_matrix)) %>%
+  distinct(Id, Species, Species_id, Species_family)
+
+# Identify miRNA families detected in at least one stress event per species
+matrix_db_df <- bind_rows(
+  lapply(unique(event_metadata$Species), function(sp) {
+
+    # Retrieve stress events associated with the current species
+    ids_sp <- event_metadata$Id[event_metadata$Species == sp]
+
+    # Identify miRNA families detected in at least one event
+    detected <- rowSums(
+      binary_matrix[, ids_sp, drop = FALSE] == 1,
+      na.rm = TRUE
+    ) > 0
+
+    # Create species-miRNA associations
+    tibble(
+      Species = sp,
+      miRNA = rownames(binary_matrix)[detected]
+    )
+  })
+) %>%
+  left_join(
+    event_metadata %>%
+      distinct(Species, Species_id, Species_family),
+    by = "Species"
+  ) %>%
+  select(Species_id, Species, miRNA, Species_family) %>%
+  distinct()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Prepare reference database miRNA data
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the species-to-family lookup table
+fam_map <- sp_names %>%
+  distinct(Species, Species_family)
+
+# Verify that each species has a unique family assignment
+stopifnot(!anyDuplicated(fam_map$Species))
+
+# Parse miRBase and add taxonomic family information
+mirbase_db_df <- get_miRNA_species_from_db(
+  mirbase_fasta_file,
+  sp_names
+) %>%
+  add_family(fam_map)
+
+# Parse PmiREN and add taxonomic family information
+pmiren_db_df <- get_miRNA_species_from_db(
+  pmiren_fasta_file,
+  sp_names
+) %>%
+  add_family(fam_map)
+
+# Parse sRNAanno and add taxonomic family information
+srnaanno_db_df <- get_miRNA_species_from_db(
+  srnaanno_fasta_file,
+  sp_names
+) %>%
+  add_family(fam_map)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Prepare species-annotation database mapping
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Identify the reference database used to annotate each species
+annotation_map <- mirdex_summary %>%
+  transmute(
+    Species = species,
+    Database = case_when(
+      tolower(database) == "mirbase"  ~ "miRBase",
+      tolower(database) == "pmiren"   ~ "PmiREN",
+      tolower(database) == "srnaanno" ~ "sRNAanno",
+      TRUE ~ database
+    )
+  ) %>%
+  filter(!is.na(Database)) %>%
+  distinct() %>%
+  arrange(Species, Database)
+
+```
+
+
+# 4. Detected vs. Annotated miRNA Families
+
+```{r detected-vs-annotated-mirnas}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare data for correlation analysis
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Count unique miRNA families identified in each species
+matrix_counts <- matrix_db_df %>%
+  count(Species, name = "n_matrix")
+
+# Count unique miRNA families annotated in each reference database
+database_counts <- bind_rows(
+  miRBase  = mirbase_db_df,
+  PmiREN   = pmiren_db_df,
+  sRNAanno = srnaanno_db_df,
+  .id = "Database"
+) %>%
+  group_by(Database, Species) %>%
+  summarise(
+    n_database = n_distinct(miRNA),
+    .groups = "drop"
+  )
+
+# Retain the reference database used to annotate each species
+plot_df <- database_counts %>%
+  semi_join(
+    annotation_map,
+    by = c("Species", "Database")
+  ) %>%
+  inner_join(
+    matrix_counts,
+    by = "Species"
+  )
+
+# Verify that each species is represented only once
+stopifnot(!anyDuplicated(plot_df$Species))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Evaluate correlation assumptions
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Evaluate regression diagnostics separately for each annotation database
+correlation_diagnostics <- plot_df %>%
+  group_by(Database) %>%
+  group_modify(~ {
+
+    # Retrieve observations for the current database
+    df <- .x %>%
+      filter(
+        is.finite(n_database),
+        is.finite(n_matrix)
+      )
+
+    n_obs <- nrow(df)
+
+    # Return missing diagnostics when there are insufficient observations
+    if (
+      n_obs < 3 ||
+      n_distinct(df$n_database) < 2
+    ) {
+      return(tibble(
+        n = n_obs,
+        ties_annotated = n_obs - n_distinct(df$n_database),
+        ties_detected = n_obs - n_distinct(df$n_matrix),
+        residual_normality_p = NA_real_,
+        homoscedasticity_p = NA_real_,
+        max_Cooks_D = NA_real_,
+        influential_points = NA_integer_
+      ))
+    }
+
+    # Fit a linear regression model for diagnostic evaluation
+    m <- lm(n_matrix ~ n_database, data = df)
+
+    # Calculate Cook's distances
+    cooks_d <- cooks.distance(m)
+
+    # Evaluate residual normality where the residuals are variable
+    normality_p <- if (
+      n_obs >= 4 &&
+      n_obs <= 5000 &&
+      sd(residuals(m)) > 0
+    ) {
+      shapiro.test(residuals(m))$p.value
+    } else {
+      NA_real_
+    }
+
+    # Evaluate homoscedasticity when enough residual degrees of freedom exist
+    homoscedasticity_p <- if (df.residual(m) >= 2) {
+      lmtest::bptest(m)$p.value
+    } else {
+      NA_real_
+    }
+
+    tibble(
+      n = n_obs,
+      ties_annotated = n_obs - n_distinct(df$n_database),
+      ties_detected = n_obs - n_distinct(df$n_matrix),
+      residual_normality_p = normality_p,
+      homoscedasticity_p = homoscedasticity_p,
+      max_Cooks_D = max(cooks_d, na.rm = TRUE),
+      influential_points = sum(
+        cooks_d > 4 / n_obs,
+        na.rm = TRUE
+      )
+    )
+  }) %>%
+  ungroup()
+
+# Display correlation diagnostics
+print(correlation_diagnostics, n = Inf)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Perform Pearson correlation analysis
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retain complete observations for the correlation test
+correlation_data <- plot_df %>%
+  filter(
+    is.finite(n_database),
+    is.finite(n_matrix)
+  )
+
+# Verify that Pearson correlation can be calculated
+if (
+  nrow(correlation_data) < 3 ||
+  n_distinct(correlation_data$n_database) < 2 ||
+  n_distinct(correlation_data$n_matrix) < 2
+) {
+  stop("Insufficient observations or variation for Pearson correlation.")
+}
+
+# Calculate Pearson's correlation coefficient and significance
+pearson_test <- cor.test(
+  correlation_data$n_database,
+  correlation_data$n_matrix,
+  method = correlation_method
+)
+
+# Store correlation statistics
+correlations <- tibble(
+  n_species = n_distinct(correlation_data$Species),
+  Pearson_r = unname(pearson_test$estimate),
+  p_value = pearson_test$p.value,
+  CI_lower = pearson_test$conf.int[1],
+  CI_upper = pearson_test$conf.int[2]
+)
+
+# Display Pearson correlation results
+print(correlations)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Prepare correlation annotation
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Format Pearson's r and p-value for the figure
+correlation_label <- sprintf(
+  "Pearson r = %.2f\np = %s",
+  correlations$Pearson_r,
+  format.pval(
+    correlations$p_value,
+    digits = 2,
+    eps = 0.001
+  )
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Generate the correlation plot
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Plot annotated versus identified miRNA families
+plot_detected_vs_anno <- ggplot(
+  plot_df,
+  aes(
+    x = n_database,
+    y = n_matrix
+  )
+) +
+  geom_point(
+    aes(color = Database),
+    size = 3,
+    alpha = 0.8
+  ) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    se = TRUE,
+    color = "grey35",
+    fill = "grey80",
+    linewidth = 0.7
+  ) +
+  annotate(
+    "text",
+    x = Inf,
+    y = -Inf,
+    label = correlation_label,
+    hjust = 1.1,
+    vjust = -0.5,
+    size = 4
+  ) +
+  labs(
+    x = "Number of annotated miRNA families",
+    y = "Number of identified miRNA families",
+    color = "Annotation database"
+  ) +
+  theme_classic(base_size = 13)
+
+# Display the correlation plot
+print(plot_detected_vs_anno)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Export the correlation figure
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Save the Pearson correlation plot as a PDF
+ggsave(
+  filename = file.path(
+    odir_mirna_correlations_figures,
+    "01-Detected_vs_annotated_miRNA_families.pdf"
+  ),
+  plot = plot_detected_vs_anno,
+  width = 7,
+  height = 5.5,
+  units = "in",
+  device = "pdf"
+)
+
+```
+
+
+# 5. Detected miRNA Families vs. Stress Events
+
+```{r detected-mirnas-vs-stress-events}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare data for correlation analysis
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Count the number of analyzed stress events per species
+event_counts <- event_metadata %>%
+  group_by(Species) %>%
+  summarise(
+    n_events = n_distinct(Id),
+    .groups = "drop"
+  )
+
+# Combine miRNA family counts with the number of stress events
+plot_events_df <- plot_df %>%
+  left_join(
+    event_counts,
+    by = "Species"
+  )
+
+# Verify that each species is represented only once
+stopifnot(!anyDuplicated(plot_events_df$Species))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Evaluate correlation assumptions
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Evaluate regression diagnostics separately for each annotation database
+correlation_events_diagnostics <- plot_events_df %>%
+  group_by(Database) %>%
+  group_modify(~ {
+
+    # Retain complete observations for the current database
+    df <- .x %>%
+      filter(
+        is.finite(n_events),
+        is.finite(n_matrix)
+      )
+
+    n_obs <- nrow(df)
+
+    # Return missing diagnostics when regression cannot be evaluated
+    if (
+      n_obs < 3 ||
+      n_distinct(df$n_events) < 2
+    ) {
+      return(tibble(
+        n = n_obs,
+        ties_events = n_obs - n_distinct(df$n_events),
+        ties_miRNAs = n_obs - n_distinct(df$n_matrix),
+        residual_normality_p = NA_real_,
+        homoscedasticity_p = NA_real_,
+        max_Cooks_D = NA_real_,
+        influential_points = NA_integer_
+      ))
+    }
+
+    # Fit a linear regression model for diagnostic evaluation
+    m <- lm(n_matrix ~ n_events, data = df)
+
+    # Calculate Cook's distances
+    cooks_d <- cooks.distance(m)
+
+    # Evaluate residual normality when the test is applicable
+    normality_p <- if (
+      n_obs >= 4 &&
+      n_obs <= 5000 &&
+      sd(residuals(m)) > 0
+    ) {
+      shapiro.test(residuals(m))$p.value
+    } else {
+      NA_real_
+    }
+
+    # Evaluate homoscedasticity when sufficient residual degrees of freedom exist
+    homoscedasticity_p <- if (df.residual(m) >= 2) {
+      lmtest::bptest(m)$p.value
+    } else {
+      NA_real_
+    }
+
+    tibble(
+      n = n_obs,
+      ties_events = n_obs - n_distinct(df$n_events),
+      ties_miRNAs = n_obs - n_distinct(df$n_matrix),
+      residual_normality_p = normality_p,
+      homoscedasticity_p = homoscedasticity_p,
+      max_Cooks_D = max(cooks_d, na.rm = TRUE),
+      influential_points = sum(
+        cooks_d > 4 / n_obs,
+        na.rm = TRUE
+      )
+    )
+  }) %>%
+  ungroup()
+
+# Display correlation diagnostics
+print(correlation_events_diagnostics, n = Inf)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Perform Pearson correlation analysis
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retain complete observations for the correlation test
+correlation_events_data <- plot_events_df %>%
+  filter(
+    is.finite(n_events),
+    is.finite(n_matrix)
+  )
+
+# Verify that Pearson correlation can be calculated
+if (
+  nrow(correlation_events_data) < 3 ||
+  n_distinct(correlation_events_data$n_events) < 2 ||
+  n_distinct(correlation_events_data$n_matrix) < 2
+) {
+  stop("Insufficient observations or variation for Pearson correlation.")
+}
+
+# Calculate Pearson's correlation coefficient and significance
+pearson_events_test <- cor.test(
+  correlation_events_data$n_events,
+  correlation_events_data$n_matrix,
+  method = correlation_method
+)
+
+# Store correlation statistics
+correlation_events <- tibble(
+  n_species = n_distinct(correlation_events_data$Species),
+  Pearson_r = unname(pearson_events_test$estimate),
+  p_value = pearson_events_test$p.value,
+  CI_lower = pearson_events_test$conf.int[1],
+  CI_upper = pearson_events_test$conf.int[2]
+)
+
+# Display Pearson correlation results
+print(correlation_events)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Prepare correlation annotation
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Format Pearson's r and p-value for the figure
+correlation_events_label <- sprintf(
+  "Pearson r = %.2f\np = %s",
+  correlation_events$Pearson_r,
+  format.pval(
+    correlation_events$p_value,
+    digits = 2,
+    eps = 0.001
+  )
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Generate the correlation plot
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Plot the number of analyzed stress events against identified miRNA families
+plot_detected_vs_events <- ggplot(
+  plot_events_df,
+  aes(
+    x = n_events,
+    y = n_matrix
+  )
+) +
+  geom_point(
+    aes(color = Database),
+    size = 3,
+    alpha = 0.8
+  ) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    se = TRUE,
+    color = "grey35",
+    fill = "grey80",
+    linewidth = 0.7
+  ) +
+  annotate(
+    "text",
+    x = Inf,
+    y = -Inf,
+    label = correlation_events_label,
+    hjust = 1.1,
+    vjust = -0.5,
+    size = 4
+  ) +
+  labs(
+    x = "Number of analyzed stress events",
+    y = "Number of identified miRNA families",
+    color = "Annotation database"
+  ) +
+  theme_classic(base_size = 13)
+
+# Display the correlation plot
+print(plot_detected_vs_events)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Export the correlation figure
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Save the Pearson correlation plot as a PDF
+ggsave(
+  filename = file.path(
+    odir_mirna_correlations_figures,
+    "02-Detected_miRNA_families_vs_stress_events.pdf"
+  ),
+  plot = plot_detected_vs_events,
+  width = 7,
+  height = 5.5,
+  units = "in",
+  device = "pdf"
+)
+
+```
+
+
+# 6. Data export for manuscript preparation
+
+```{r supplementary-table-export}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare Pearson correlation results
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Combine Pearson correlation statistics from both analyses
+pearson_results_df <- bind_rows(
+
+  # Correlation between annotated and identified miRNA families
+  correlations %>%
+    mutate(
+      Analysis = "Annotation richness",
+      Predictor = "Number of annotated miRNA families",
+      Response = "Number of identified miRNA families"
+    ),
+
+  # Correlation between sampling effort and identified miRNA families
+  correlation_events %>%
+    mutate(
+      Analysis = "Sampling effort",
+      Predictor = "Number of analyzed stress events",
+      Response = "Number of identified miRNA families"
+    )
+
+) %>%
+  select(
+    Analysis,
+    Predictor,
+    Response,
+    n_species,
+    Pearson_r,
+    p_value,
+    CI_lower,
+    CI_upper
+  )
+
+# Display Pearson correlation results
+print(pearson_results_df, n = Inf, width = Inf)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Export Pearson correlation results
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define the output Excel file
+pearson_results_file <- file.path(
+  odir_mirna_correlations_tables,
+  "01-Pearson_correlation_results.xlsx"
+)
+
+# Export both Pearson correlation results to a single Excel worksheet
+writexl::write_xlsx(
+  x = pearson_results_df,
+  path = pearson_results_file
+)
+
+# Confirm successful export
+message(
+  "Pearson correlation results exported to: ",
+  pearson_results_file
+)
+
+```

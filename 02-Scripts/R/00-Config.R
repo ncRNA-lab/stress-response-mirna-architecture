@@ -4,12 +4,13 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 library(yaml)
+library(here)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 1) User configuration
 # ─────────────────────────────────────────────────────────────────────────────
 
-config <- yaml::read_yaml("../00-Config.yml")
+config <- yaml::read_yaml(here::here("00-Config.yml"))
 root_path <- normalizePath(config$root_path, mustWork = FALSE)
 iroot_path <- file.path(root_path, config$input_dir)
 oroot_path <- file.path(root_path, config$output_dir)

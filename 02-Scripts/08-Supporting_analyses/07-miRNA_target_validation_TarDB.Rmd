@@ -1,0 +1,328 @@
+---
+title: "Validation of predicted miRNA-target interactions using TarDB degradome evidence"
+author: "antoglz"
+date: "2026-11-23"
+output: html_document
+---
+
+
+# 1. Environment Setup and Dependencies
+
+```{r 01-setup, include=FALSE}
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings & dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+knitr::opts_chunk$set(echo = TRUE)
+
+suppressPackageStartupMessages({
+  library(here)
+  library(dplyr)
+  library(tibble)
+  library(readr)
+  library(ggplot2)
+})
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import variables and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+source(here::here("02-Scripts", "R", "00-Config_supporting_analyses.R"))
+source(here::here("02-Scripts", "R", "03-Functions_supporting_analyses.R"))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Analysis parameters
+# ─────────────────────────────────────────────────────────────────────────────
+
+# psRNATarget files were prefiltered at Expectation <= 3
+max_expectation <- NULL
+
+# TarDB .deg reference: CleaveLand4 categories 0-2 already selected by source
+# Allen score and P-value are the only available numerical evidence filters
+max_allen_score <- 5
+max_pvalue <- 0.01
+
+# Select species for analysis (NULL = all paired species)
+selected_species <- c("Arabidopsis_thaliana")
+plot_species <- "Arabidopsis_thaliana"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Create the output directory
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define output directories
+output_dirs <- c(
+  supporting_output_dir,
+  odir_tardb_validation,
+  odir_tardb_validation_tables,
+  odir_tardb_validation_figures
+)
+
+# Create output directories if necessary
+invisible(
+  lapply(
+    output_dirs,
+    dir.create,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+)
+
+# Verify that all output directories exist
+missing_output_dirs <- output_dirs[!dir.exists(output_dirs)]
+
+if (length(missing_output_dirs) > 0L) {
+  stop(
+    "Unable to create supporting analysis output directories:\n",
+    paste(missing_output_dirs, collapse = "\n"),
+    call. = FALSE
+  )
+}
+```
+
+
+# 2. Input File Discovery and Species Pairing
+
+```{r 02-discover-inputs}
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Match species-specific psRNATarget and TarDB files
+# ─────────────────────────────────────────────────────────────────────────────
+
+pairing_report <- validation_pairing(psrnatarget_dir_path, idir_tardb_validation)
+print(pairing_report)
+
+paired_files <- pairing_report %>%
+  dplyr::filter(status == "paired")
+
+if (!is.null(selected_species)) {
+  paired_files <- paired_files %>%
+    dplyr::filter(species %in% selected_species)
+}
+
+if (nrow(paired_files) == 0L) {
+  stop("No paired psRNATarget and TarDB files for the selected species.")
+}
+```
+
+
+# 3. Loading and Preprocessing Input Data
+
+```{r 03-load-inputs}
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Read TarDB evidence and psRNATarget predictions
+# ─────────────────────────────────────────────────────────────────────────────
+
+input_data <- lapply(seq_len(nrow(paired_files)), function(i) {
+  species <- paired_files$species[i]
+  tardb <- validation_read_tardb(paired_files$tardb_path[i])
+  psrna <- validation_read_psrna(
+    paired_files$psrnatarget_path[i],
+    tardb$prefix,
+    max_expectation
+  )
+
+  list(
+    species = species,
+    prefix = tardb$prefix,
+    psrna = psrna,
+    tardb = tardb$data,
+    psrna_path = paired_files$psrnatarget_path[i],
+    tardb_path = paired_files$tardb_path[i]
+  )
+})
+
+names(input_data) <- paired_files$species
+
+# Inspect Allen scores instead of nonexistent degradome-category columns
+tardb_evidence_diagnostics <- dplyr::bind_rows(lapply(input_data, function(x) {
+  tibble::tibble(
+    species = x$species,
+    n_tardb_records = nrow(x$tardb),
+    min_allen_score = min(x$tardb$Allen_Score),
+    max_allen_score_observed = max(x$tardb$Allen_Score),
+    max_pvalue_observed = max(x$tardb$P_Val),
+    n_records_after_filter = sum(
+      x$tardb$Allen_Score <= max_allen_score & x$tardb$P_Val <= max_pvalue
+    )
+  )
+}))
+
+print(tardb_evidence_diagnostics)
+```
+
+# 4. miRNA–Target Interaction Validation
+
+```{r 04-compare}
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Compare family–transcript pairs under TarDB's published criteria
+# ─────────────────────────────────────────────────────────────────────────────
+
+validation_results <- lapply(input_data, function(x) {
+  species_dir <- file.path(odir_tardb_validation, x$species)
+  dir.create(species_dir, recursive = TRUE, showWarnings = FALSE)
+
+  validation_compare(
+    psrna = x$psrna,
+    tardb = x$tardb,
+    species = x$species,
+    prefix = x$prefix,
+    max_allen_score = max_allen_score,
+    max_pvalue = max_pvalue,
+    psrna_path = x$psrna_path,
+    tardb_path = x$tardb_path,
+    output_dir = species_dir,
+    max_expectation = max_expectation
+  )
+})
+```
+
+
+# 5. Summary of miRNA–Target Validation Results
+
+```{r 05-summary}
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Summarize predicted and degradome-supported interactions
+# ─────────────────────────────────────────────────────────────────────────────
+
+validation_summary <- dplyr::bind_rows(lapply(validation_results, function(x) x$summary))
+
+filter_comparison <- validation_summary %>%
+  dplyr::select(
+    species,
+    tardb_max_allen_score,
+    tardb_max_pvalue,
+    n_predicted_unique_pairs,
+    n_tardb_unique_pairs_after_filter,
+    n_supported_unique_pairs,
+    proportion_predicted_pairs_supported,
+    proportion_tardb_pairs_recovered_by_psrnatarget
+  )
+
+print(filter_comparison)
+```
+
+
+# 6. Visualization of TarDB Interaction Recovery
+
+```{r 06-validation-plot}
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare interaction recovery data
+# ─────────────────────────────────────────────────────────────────────────────
+
+plot_data <- filter_comparison %>%
+  dplyr::filter(species == plot_species)
+
+if (nrow(plot_data) != 1L) {
+  stop("Exactly one validation result is required for plot_species.")
+}
+
+n_tardb <- plot_data$n_tardb_unique_pairs_after_filter
+n_recovered <- plot_data$n_supported_unique_pairs
+
+if (n_tardb == 0L) {
+  stop("Cannot plot recovery: no TarDB reference interactions after filtering.")
+}
+
+recovery_pct <- 100 * n_recovered / n_tardb
+radius_tardb <- 1
+radius_recovered <- sqrt(n_recovered / n_tardb)
+offset_x <- radius_tardb - radius_recovered
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Generate proportional nested-circle visualization
+# ─────────────────────────────────────────────────────────────────────────────
+
+theta <- seq(0, 2 * pi, length.out = 500)
+
+circle_tardb <- tibble::tibble(
+  x = radius_tardb * cos(theta),
+  y = radius_tardb * sin(theta)
+)
+
+circle_recovered <- tibble::tibble(
+  x = offset_x + radius_recovered * cos(theta),
+  y = radius_recovered * sin(theta)
+)
+
+plot_validation <- ggplot2::ggplot() +
+  ggplot2::geom_polygon(
+    data = circle_tardb, ggplot2::aes(x, y),
+    fill = "grey85", color = "grey45", linewidth = 0.7
+  ) +
+  ggplot2::geom_polygon(
+    data = circle_recovered, ggplot2::aes(x, y),
+    fill = "#56b5bc", color = "#287f87", linewidth = 0.7
+  ) +
+  ggplot2::annotate(
+    "text", x = offset_x, y = 0.12,
+    label = paste0(n_recovered, " / ", n_tardb),
+    size = 7, fontface = "bold"
+  ) +
+  ggplot2::annotate(
+    "text", x = offset_x, y = -0.12,
+    label = sprintf("%.1f%% recovered", recovery_pct),
+    size = 5
+  ) +
+  ggplot2::coord_fixed(xlim = c(-1.15, 1.15), ylim = c(-1.15, 1.15), clip = "off") +
+  ggplot2::labs(
+    title = "Recovery of TarDB-supported miRNA–target interactions",
+    subtitle = gsub("_", " ", plot_data$species),
+    caption = "Grey: TarDB reference pairs | Blue: pairs recovered by psRNATarget"
+  ) +
+  ggplot2::theme_void(base_size = 14) +
+  ggplot2::theme(
+    plot.title = ggplot2::element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = ggplot2::element_text(hjust = 0.5, face = "italic"),
+    plot.caption = ggplot2::element_text(hjust = 0.5)
+  )
+
+print(plot_validation)
+```
+
+
+# 7. Data Export for Manuscript Preparation
+
+```{r 07-validation-export}
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare validation summary table
+# ─────────────────────────────────────────────────────────────────────────────
+
+validation_table <- filter_comparison %>%
+  dplyr::transmute(
+    Species = species,
+    `Maximum Allen score` = tardb_max_allen_score,
+    `Maximum TarDB P-value` = tardb_max_pvalue,
+    `Predicted interactions` = n_predicted_unique_pairs,
+    `TarDB-supported interactions` = n_tardb_unique_pairs_after_filter,
+    `Recovered interactions` = n_supported_unique_pairs,
+    `Predictions supported (%)` = round(100 * proportion_predicted_pairs_supported, 2),
+    `TarDB interactions recovered (%)` = round(
+      100 * proportion_tardb_pairs_recovered_by_psrnatarget, 2
+    )
+  )
+
+print(validation_table)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Export supplementary table and recovery figure
+# ─────────────────────────────────────────────────────────────────────────────
+
+writexl::write_xlsx(
+  validation_table,
+  path = file.path(
+    odir_tardb_validation_tables,
+    "01-miRNA_target_validation_TarDB_summary.xlsx"
+  )
+)
+
+ggplot2::ggsave(
+  filename = file.path(
+    odir_tardb_validation_figures,
+    "01-miRNA_target_validation_TarDB_recovery.pdf"
+  ),
+  plot = plot_validation,
+  width = 7,
+  height = 7
+)
+```

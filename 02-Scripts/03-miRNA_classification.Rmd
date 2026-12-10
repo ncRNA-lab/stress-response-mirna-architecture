@@ -65,7 +65,58 @@ info_table_summary <- readRDS(paste0(checkpoint_data_overview_dir, "/info_table_
 ```
 
 
-# 3. miRNA generality classification
+# 3. Number of stress-responsive miRNAs per species
+
+```{r}
+
+# Associate each species with its stress-event IDs
+species_ids <- split(
+  info_table_summary$Id,
+  info_table_summary$Species
+)
+
+# Count unique responsive miRNA families per species
+species_miRNA_counts <- data.frame(
+  Species = names(species_ids),
+  Num_responsive_miRNA_families = vapply(
+    species_ids,
+    function(ids) {
+      # Select columns corresponding to the species
+      cols <- intersect(ids, colnames(binary_matrix))
+      if (length(cols) == 0) return(NA_integer_)
+      # Count families responsive in at least one condition
+      sum(
+        rowSums(
+          binary_matrix[, cols, drop = FALSE] == 1,
+          na.rm = TRUE
+        ) > 0
+      )
+    },
+    integer(1)
+  ),
+  row.names = NULL
+)
+
+# Sort by decreasing number of responsive families
+species_miRNA_counts <- species_miRNA_counts[
+  order(-species_miRNA_counts$Num_responsive_miRNA_families),
+]
+
+# Add plant family information and sort alphabetically
+species_miRNA_counts <- species_miRNA_counts %>%
+  left_join(
+    info_table_summary %>%
+      distinct(Species, Species_family),
+    by = "Species"
+  ) %>%
+  select(Species_family, Species, Num_responsive_miRNA_families) %>%
+  arrange(Species_family, Species)
+
+print(species_miRNA_counts)
+```
+
+
+# 4. miRNA generality classification
 
 ```{r mirna_classification, message=FALSE, echo=FALSE}
 
@@ -101,7 +152,7 @@ print(miRNA_class_list$plot)
 
 ```
 
-# 2. Functional profiling of miRNA clusters using GO enrichment of predicted targets
+# 5. Functional profiling of miRNA clusters using GO enrichment of predicted targets
 
 ```{r biological_differencies}
 
@@ -168,7 +219,7 @@ bubble
 ```
 
 
-# 3. miRNA accumulation and its relationship to generality
+# 6. miRNA accumulation and its relationship to generality
 
 ```{r mirnas_accumulation}
 
@@ -242,7 +293,7 @@ p_G_vs_RPM
 ```
 
 
-# 4. UpSet plots of miRNA responsiveness across Species-SIA pairs
+# 7. UpSet plots of miRNA responsiveness across Species-SIA pairs
 
 
 ```{r upset_plots}
@@ -381,7 +432,7 @@ write.table(
 ```
 
 
-# 5. Lineage-specificity assessment of stress-responsive miRNAs
+# 8. Lineage-specificity assessment of stress-responsive miRNAs
 
 ```{r miRNAs_specificity}
 
@@ -481,7 +532,7 @@ dist_plot_res <- plot_miRNA_family_distribution(
 ```
 
 
-# 6. Checkpoint. Save objects
+# 9. Checkpoint. Save objects
 
 ```{r}
 
@@ -801,59 +852,8 @@ go_enrichment_final <- miRNA_targets_go_enrichment_results$Tables$relabeled %>%
 # 4) Save tables to Excel
 # ─────────────────────────────────────────────────────────────────────────────
 
-write_xlsx(miRNAs_class_acc_final_joined_df, path = paste0(paper_out_dir, "/01-TableS1_class_acc_upset_spec.xlsx"))
-write_xlsx(go_enrichment_final, path = paste0(paper_out_dir, "/02-TableS2_GO_BP_enrichment.xlsx"))
-write_xlsx(species_sia_lookup_table, path = paste0(paper_out_dir, "/03-Table_S4_UpSet_Abbreviations.xlsx"))
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 5) Figure legends
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Table S1. Classification, mean abundance, reactivity patterns, and taxonomic 
-# breadth of miRNA families across species and stress-inducing agents (SIAs). 
-# Each row corresponds to one miRNA family classified into a generality group 
-# (General, Intermediate, or Specific) based on its stress-response breadth. 
-# Responsive species (n) and Responsive SIA (n) indicate the number of species 
-# and SIAs in which the family was differentially expressed, respectively, while 
-# Species coverage (%) and SIA coverage (%) express these counts as proportions 
-# of the total number of species and SIAs analyzed. The generality index is the 
-# geometric mean of the species and SIA coverage indices. Mean abundance (RPM) 
-# and log10(Mean RPM) represent the global mean abundance of each miRNA family 
-# across all species and libraries, and Median log10(Mean RPM) is the median 
-# abundance within each generality group. Reactivity pattern group identifies 
-# miRNA families sharing the same combination of responsive species–SIA 
-# conditions. Reactive species–SIA conditions (n) indicates the number of 
-# distinct species–SIA combinations associated with each miRNA family, while 
-# Reactive species–SIA conditions and their abbreviations list these combinations 
-# using full and abbreviated species–SIA labels, respectively. Responsive plant 
-# families (n) indicates the number of distinct plant families in which each 
-# miRNA family was responsive, whereas Database-annotated plant families (n) 
-# indicates the total number of plant families in which the miRNA family is 
-# annotated across reference databases.
-
-# Table S2. GO Biological Process enrichment results per species and miRNA
-# generality group. For each species, predicted miRNA targets were split by
-# generality group (General, Intermediate, Specific) and subjected to
-# over-representation analysis using clusterProfiler. The table includes the
-# enriched GO term ID and description, gene ratio, background ratio, gene count,
-# nominal p-value, BH-adjusted p-value, q-value, and species name. Only terms
-# with adjusted p-value < 0.05 are included.
-
-# Table S3. Representative GO Biological Process terms per species and miRNA
-# generality group after semantic redundancy reduction. This table was used
-# directly to generate the radar plot. Each row corresponds to a non-redundant
-# enriched BP term retained for a given species and generality group (General,
-# Intermediate, Specific), identified by its GO ID and description. Redundancy
-# was removed using pairwise semantic similarity (Wang method, GOSemSim;
-# cutoff = 0.5), retaining the most frequent term across species as
-# representative.
-
-# Table S4. Species and stress-inducing agent (SIA) abbreviations used in this 
-# study. Entries are grouped by type (Species or SIA). For each entry, the full 
-# name and its corresponding abbreviation are provided. Species entries are 
-# listed first, followed by SIAs, and within each category entries are ordered 
-# alphabetically by full name. Abbreviations are used consistently across tables 
-# and figures for clarity and cross-reference.
-
+write_xlsx(miRNAs_class_acc_final_joined_df, path = paste0(paper_out_dir, "/01-class_acc_upset_spec.xlsx"))
+write_xlsx(go_enrichment_final, path = paste0(paper_out_dir, "/02-GO_BP_enrichment.xlsx"))
+write_xlsx(species_sia_lookup_table, path = paste0(paper_out_dir, "/03-UpSet_abbreviations.xlsx"))
+write_xlsx(species_sia_lookup_table, path = paste0(paper_out_dir, "/04-Stress_responsive_miRNAfam_per_species.xlsx"))
 ```

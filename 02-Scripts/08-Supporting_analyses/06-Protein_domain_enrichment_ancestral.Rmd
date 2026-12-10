@@ -1,0 +1,1259 @@
+---
+title: "Protein domain enrichment in lineage-specific miRNA targets from ancestral species"
+author: "antoglz"
+date: "2026-11-23"
+output: html_document
+---
+
+
+# 1. Environment Setup and Dependencies
+
+```{r setup, include=FALSE}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Global settings and dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Global knitr options
+knitr::opts_chunk$set(echo = TRUE)
+
+# Load required libraries
+suppressPackageStartupMessages({
+  library(here)
+  library(dplyr)
+  library(tidyr)
+  library(tibble)
+  library(purrr)
+  library(stringr)
+  library(data.table)
+  library(ComplexHeatmap)
+  library(circlize)
+  library(grid)
+})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Import centralized configuration and functions
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Import centralized configuration and protein domain/ancestral analysis functions
+source(here::here("02-Scripts", "R", "00-Config_supporting_analyses.R"))
+source(here::here("02-Scripts", "R", "03-Functions_supporting_analyses.R"))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Analysis parameters
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define the significance threshold for protein domain enrichment
+fdr_thr <- 0.05
+
+# Define the minimum number of species required for heatmap representation
+min_species <- 1
+
+# Define the color for lineage-specific miRNA families
+specific_col <- "#56b5bc"
+
+# Define the color for non-significant heatmap cells
+ns_col <- "grey85"
+
+# Define ancestral species order for the heatmap
+species_order <- c(
+  "Chlamydomonas reinhardtii",
+  "Marchantia polymorpha",
+  "Physcomitrium patens"
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Create the output directory
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define output directories
+output_dirs <- c(
+  supporting_output_dir,
+  odir_domain_ancestral,
+  odir_domain_ancestral_tables,
+  odir_domain_ancestral_figures
+)
+
+# Create output directories if necessary
+invisible(
+  lapply(
+    output_dirs,
+    dir.create,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+)
+
+# Verify that all output directories exist
+missing_output_dirs <- output_dirs[!dir.exists(output_dirs)]
+
+if (length(missing_output_dirs) > 0L) {
+  stop(
+    "Unable to create supporting analysis output directories:\n",
+    paste(missing_output_dirs, collapse = "\n"),
+    call. = FALSE
+  )
+}
+
+```
+
+
+# 2. Input Data Preparation
+
+```{r ancestral-input-data-preparation}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Load species metadata
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Load species names and taxonomic classifications
+sp_names <- read.csv(
+  species_name_path,
+  sep = ";",
+  check.names = FALSE
+)
+
+# Assign standardized column names
+colnames(sp_names) <- c(
+  "Species_id",
+  "Species",
+  "Species_category",
+  "Species_classification",
+  "Species_family"
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Prepare ancestral species input files
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retrieve species-specific paths from the centralized configuration
+species_inputs <- ancestral_species_inputs %>%
+  mutate(
+    input_dir = file.path(ancestral_dir, species_dir),
+    psrnatarget = file.path(input_dir, psrnatarget),
+    interproscan = file.path(input_dir, interproscan),
+    cdna_dir = file.path(input_dir, cdna_dir)
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Validate required input files
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Define input files required for ancestral miRNA-target annotation
+required_ancestral_files <- c(
+  species_name_path,
+  mirbase_fasta_file,
+  pmiren_fasta_file,
+  srnaanno_fasta_file,
+  species_inputs$psrnatarget,
+  species_inputs$interproscan
+)
+
+# Identify missing input files
+missing_ancestral_files <- required_ancestral_files[
+  !file.exists(required_ancestral_files)
+]
+
+if (length(missing_ancestral_files) > 0L) {
+  stop(
+    "Missing ancestral analysis input files:\n",
+    paste(missing_ancestral_files, collapse = "\n")
+  )
+}
+
+# Verify that all species-specific cDNA directories are available
+missing_cdna_directories <- species_inputs$cdna_dir[
+  !dir.exists(species_inputs$cdna_dir)
+]
+
+if (length(missing_cdna_directories) > 0L) {
+  stop(
+    "Missing ancestral species cDNA directories:\n",
+    paste(missing_cdna_directories, collapse = "\n")
+  )
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Generate ancestral lineage-specific miRNA-target annotations
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retrieve lineage-specific miRNA targets and protein domain annotations
+ancestral_target_domain_df <- purrr::pmap_dfr(
+  species_inputs %>%
+    select(
+      Species,
+      psrnatarget,
+      interproscan,
+      cdna_dir,
+      normalize_ipr
+    ),
+
+  function(
+    Species,
+    psrnatarget,
+    interproscan,
+    cdna_dir,
+    normalize_ipr
+  ) {
+
+    message("Processing lineage-specific miRNAs: ", Species)
+
+    get_ancestral_specific_miRNA_target_domains(
+      species_name = Species,
+      psRNATarget_path = psrnatarget,
+      interproscan_path = interproscan,
+      cdna_dir_path = cdna_dir,
+      sp_names = sp_names,
+      mirbase_fa = mirbase_fasta_file,
+      pmiren_fa = pmiren_fasta_file,
+      srnaanno_fa = srnaanno_fasta_file,
+      expectation_cutoff = 3,
+      normalize_interproscan_target_acc = normalize_ipr
+    ) %>%
+      transmute(
+        Species,
+        Species_family,
+        psRNATarget_miRNA = miRNA,
+        protein = Transcript_id,
+        GO_gene_id,
+        db,
+        ipr_acc,
+        ipr_desc
+      )
+  }
+) %>%
+  filter(
+    db == "Pfam",
+    !is.na(ipr_acc),
+    ipr_acc != "-"
+  ) %>%
+  distinct()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Identify complete-proteome InterProScan files
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Identify all available complete-proteome InterProScan annotations
+interpro_files <- list.files(
+  path = interpro_dir,
+  pattern = "\\.tsv$",
+  full.names = TRUE
+)
+
+# Match complete-proteome annotation files to ancestral species
+species_files_df <- tibble(
+  Species = gsub(
+    "_",
+    " ",
+    sub("\\.tsv$", "", basename(interpro_files))
+  ),
+  interpro_file = interpro_files
+) %>%
+  filter(Species %in% species_inputs$Species)
+
+# Require exactly one complete-proteome file per species
+if (
+  nrow(species_files_df) != nrow(species_inputs) ||
+  anyDuplicated(species_files_df$Species)
+) {
+  stop(
+    "Complete-proteome InterProScan files are missing or duplicated."
+  )
+}
+
+```
+
+
+## 3. Protein-to-gene mapping and validation
+
+```{r ancestral-protein-gene-mapping}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Identify protein FASTA files
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Locate protein FASTA files for the three ancestral species
+pep_files <- list.files(
+  pep_dir,
+  pattern = "\\.(fa|faa|fasta|pep)(\\.gz)?$",
+  full.names = TRUE,
+  ignore.case = TRUE
+)
+
+# Assign one protein FASTA file to each ancestral species
+species_pep_df <- tibble(
+  Species = species_inputs$Species,
+  pattern = c(
+    "Physcomitrium_patens",
+    "Marchantia_polymorpha",
+    "Chlamydomonas_reinhardtii"
+  )
+) %>%
+  mutate(
+    pep_file = map_chr(pattern, function(p) {
+
+      matches <- pep_files[
+        grepl(p, basename(pep_files), ignore.case = TRUE)
+      ]
+
+      if (length(matches) != 1) {
+        stop(
+          "Expected one protein FASTA for ", p,
+          "; found ", length(matches)
+        )
+      }
+
+      matches
+    })
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Build protein-to-gene mappings
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Extract protein and gene identifiers using the centralized FASTA reader
+protein_gene_map_df <- map2_dfr(
+  species_pep_df$pep_file,
+  species_pep_df$Species,
+  read_protein_gene_map
+)
+
+# Verify that each protein maps to only one gene within a species
+stopifnot(
+  !anyDuplicated(
+    protein_gene_map_df %>%
+      distinct(Species, protein_id)
+  )
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Assign gene identifiers to predicted miRNA targets
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Match predicted target proteins to genes using the FASTA-derived mapping
+ancestral_target_domain_df <- ancestral_target_domain_df %>%
+  left_join(
+    protein_gene_map_df,
+    by = c("Species", "protein" = "protein_id")
+  ) %>%
+  mutate(
+    gene_id = case_when(
+
+      # Marchantia: remove transcript isoform suffixes
+      Species == "Marchantia polymorpha" ~
+        sub("\\..*$", "", GO_gene_id),
+
+      # Physcomitrium: use FASTA mapping with annotated gene IDs as fallback
+      Species == "Physcomitrium patens" ~
+        coalesce(gene_id, GO_gene_id),
+
+      # Chlamydomonas: map PNW protein IDs to CHLRE gene IDs
+      Species == "Chlamydomonas reinhardtii" ~
+        gene_id,
+
+      TRUE ~ gene_id
+    )
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Verify target gene mapping
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Summarize mapped target proteins and genes for each species
+mapping_summary_df <- ancestral_target_domain_df %>%
+  group_by(Species) %>%
+  summarise(
+    n_mirnas = n_distinct(psRNATarget_miRNA),
+
+    n_target_proteins = n_distinct(protein),
+
+    n_mapped_proteins = n_distinct(
+      protein[!is.na(gene_id) & gene_id != ""]
+    ),
+
+    n_target_genes = n_distinct(
+      gene_id[!is.na(gene_id) & gene_id != ""]
+    ),
+
+    n_domains = n_distinct(ipr_acc),
+
+    mapping_pct = round(
+      100 * n_mapped_proteins / n_target_proteins,
+      2
+    ),
+
+    .groups = "drop"
+  )
+
+# Display protein-to-gene mapping statistics
+print(mapping_summary_df, n = Inf, width = Inf)
+
+# Identify predicted target proteins lacking gene identifiers
+unmapped_targets_df <- ancestral_target_domain_df %>%
+  filter(is.na(gene_id) | gene_id == "") %>%
+  distinct(Species, protein, GO_gene_id)
+
+# Stop if any predicted targets could not be mapped to genes
+if (nrow(unmapped_targets_df) > 0) {
+
+  print(unmapped_targets_df, n = 20)
+
+  stop("Some target proteins still lack gene identifiers.")
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Validate target-to-proteome gene matching
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Compare predicted target genes with genes in the complete proteomes
+proteome_matching_df <- map_dfr(
+  seq_len(nrow(species_files_df)),
+  function(i) {
+
+    species <- species_files_df$Species[i]
+
+    # Retrieve protein identifiers from the complete InterProScan annotations
+    proteome_ids <- unique(
+      data.table::fread(
+        species_files_df$interpro_file[i],
+        header = FALSE,
+        sep = "\t",
+        select = 1,
+        quote = ""
+      )[[1]]
+    )
+
+    # Convert complete-proteome protein identifiers to gene identifiers
+    proteome_gene_ids <- if (
+      species %in% c(
+        "Physcomitrium patens",
+        "Chlamydomonas reinhardtii"
+      )
+    ) {
+
+      # Physcomitrium and Chlamydomonas: use FASTA-derived mappings
+      protein_gene_map_df %>%
+        filter(
+          Species == species,
+          protein_id %in% proteome_ids
+        ) %>%
+        pull(gene_id) %>%
+        unique()
+
+    } else {
+
+      # Marchantia: remove transcript/CDS suffixes
+      unique(sub("\\..*$", "", proteome_ids))
+    }
+
+    # Retrieve unique predicted miRNA-targeted genes
+    target_genes <- ancestral_target_domain_df %>%
+      filter(Species == species) %>%
+      pull(gene_id) %>%
+      unique()
+
+    # Calculate the proportion of target genes represented in the proteome
+    matched_genes <- sum(target_genes %in% proteome_gene_ids)
+
+    tibble(
+      Species = species,
+      n_target_genes = length(target_genes),
+      n_matched_genes = matched_genes,
+      matching_pct = round(
+        100 * matched_genes / length(target_genes),
+        2
+      )
+    )
+  }
+)
+
+# Display target-to-proteome matching statistics
+print(proteome_matching_df, n = Inf, width = Inf)
+
+# Require all target genes to be represented in the complete proteomes
+if (any(proteome_matching_df$matching_pct < 100)) {
+  stop(
+    "Some target genes are absent from the complete-proteome ",
+    "InterProScan gene universe. Inspect identifiers."
+  )
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Confirm ancestral input preparation
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Confirm successful preparation of ancestral enrichment inputs
+message(
+  "Ancestral lineage-specific miRNA enrichment inputs prepared successfully."
+)
+
+```
+
+
+# 4. Protein Domain Enrichment Analysis
+
+```{r ancestral-protein-domain-enrichment}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Initialize enrichment results
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Initialize lists to store species-specific enrichment results
+domain_representation_list <- list()
+domain_enrichment_list <- list()
+significant_domains_list <- list()
+universe_summary_list <- list()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Perform protein domain enrichment for each ancestral species
+# ─────────────────────────────────────────────────────────────────────────────
+
+for (i in seq_len(nrow(species_files_df))) {
+
+  current_species <- species_files_df$Species[i]
+  current_file <- species_files_df$interpro_file[i]
+
+  message("\nProcessing species: ", current_species)
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.1) Retrieve unique miRNA-targeted genes
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Retrieve unique target genes for the current species
+  species_target_genes <- ancestral_target_domain_df %>%
+    filter(Species == current_species) %>%
+    distinct(gene_id) %>%
+    filter(!is.na(gene_id), gene_id != "")
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.2) Read complete-proteome InterProScan annotations
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Read complete-proteome InterProScan annotations
+  species_interpro <- data.table::fread(
+    current_file,
+    header = FALSE,
+    sep = "\t",
+    fill = TRUE,
+    quote = ""
+  )
+
+  # Retain Pfam annotations with valid InterPro accessions
+  species_interpro_filt_df <- species_interpro %>%
+    filter(
+      V4 == "Pfam",
+      !is.na(V12),
+      V12 != "-"
+    ) %>%
+    transmute(
+      protein_id = V1,
+      interpro_id = V12,
+      domain_name = V13
+    ) %>%
+    mutate(
+
+      # Identify disease resistance-related domains
+      is_drrd = !is.na(domain_name) &
+        grepl("^Disease resistance", domain_name),
+
+      # Group disease resistance-related domain accessions
+      interpro_id = if_else(
+        is_drrd,
+        "DRRD",
+        interpro_id
+      ),
+
+      # Assign a common description to grouped resistance domains
+      domain_name = if_else(
+        is_drrd,
+        "Disease resistance related domains",
+        domain_name
+      )
+    ) %>%
+    select(-is_drrd)
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.3) Convert protein identifiers to gene identifiers
+  # ───────────────────────────────────────────────────────────────────────────
+
+  if (current_species == "Marchantia polymorpha") {
+
+    # Marchantia: remove transcript/CDS suffixes
+    species_interpro_filt_df <- species_interpro_filt_df %>%
+      mutate(
+        gene_id = sub("\\..*$", "", protein_id)
+      )
+
+  } else {
+
+    # Physcomitrium and Chlamydomonas: use FASTA-derived gene mappings
+    species_interpro_filt_df <- species_interpro_filt_df %>%
+      left_join(
+        protein_gene_map_df %>%
+          filter(Species == current_species) %>%
+          select(protein_id, gene_id),
+        by = "protein_id"
+      )
+  }
+
+  # Identify Pfam-annotated proteins without gene identifiers
+  unmapped_proteins <- species_interpro_filt_df %>%
+    filter(is.na(gene_id) | gene_id == "") %>%
+    distinct(protein_id)
+
+  # Stop if any annotated proteins lack gene mappings
+  if (nrow(unmapped_proteins) > 0) {
+
+    print(head(unmapped_proteins, 10))
+
+    stop(
+      current_species, ": ",
+      nrow(unmapped_proteins),
+      " Pfam-annotated proteins lack gene mappings."
+    )
+  }
+
+  # Count each gene-domain combination only once
+  species_interpro_filt_df <- species_interpro_filt_df %>%
+    distinct(gene_id, interpro_id, .keep_all = TRUE)
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.4) Define the annotated gene universe
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Define the universe of genes with valid Pfam/InterPro annotations
+  species_all_genes <- unique(species_interpro_filt_df$gene_id)
+
+  # Retain only predicted target genes represented in the same universe
+  species_target_genes_in_universe <- species_target_genes %>%
+    filter(gene_id %in% species_all_genes)
+
+  # Define gene universe and target set sizes
+  N <- length(species_all_genes)
+  T <- nrow(species_target_genes_in_universe)
+
+  # Identify target genes absent from the annotated gene universe
+  missing_target_genes <- setdiff(
+    species_target_genes$gene_id,
+    species_all_genes
+  )
+
+  # Store universe composition and target coverage statistics
+  universe_summary_list[[current_species]] <- tibble(
+    Species = current_species,
+    background_genes = N,
+    original_target_genes = nrow(species_target_genes),
+    target_genes_in_universe = T,
+    missing_target_genes = length(missing_target_genes),
+    target_coverage_pct = round(
+      100 * T / nrow(species_target_genes),
+      2
+    )
+  )
+
+  # Report gene universe and target coverage
+  message(
+    current_species,
+    " | Background genes: ", N,
+    " | Target genes: ", T,
+    " | Target coverage: ",
+    round(100 * T / nrow(species_target_genes), 2),
+    "%"
+  )
+
+  # Report target genes outside the annotated universe
+  if (length(missing_target_genes) > 0) {
+    warning(
+      current_species, ": ",
+      length(missing_target_genes),
+      " target genes are outside the Pfam/InterPro universe."
+    )
+  }
+
+  # Verify that the gene universe is valid for Fisher's exact test
+  if (N == 0 || T == 0 || T == N) {
+    stop(
+      current_species,
+      ": invalid gene universe for Fisher."
+    )
+  }
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.5) Quantify domain representation in the proteome and targets
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Count genes containing each domain in the complete proteome
+  species_background <- species_interpro_filt_df %>%
+    count(
+      interpro_id,
+      name = "proteome_genes"
+    )
+
+  # Retrieve domain annotations for predicted miRNA-targeted genes
+  species_target_domains <- species_interpro_filt_df %>%
+    semi_join(
+      species_target_genes_in_universe,
+      by = "gene_id"
+    )
+
+  # Count target genes containing each domain
+  species_target_domain_counts <- species_target_domains %>%
+    count(
+      interpro_id,
+      name = "target_genes"
+    )
+
+  # Combine background and target domain counts
+  species_domain_representation <- species_background %>%
+    left_join(
+      species_target_domain_counts,
+      by = "interpro_id"
+    ) %>%
+    mutate(
+      target_genes = coalesce(target_genes, 0L),
+      target_fraction = target_genes / proteome_genes,
+      Species = current_species,
+      N = N,
+      T = T
+    ) %>%
+    select(
+      Species,
+      interpro_id,
+      proteome_genes,
+      target_genes,
+      target_fraction,
+      N,
+      T
+    )
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.6) Validate Fisher contingency tables
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Verify the consistency of background and target gene counts
+  stopifnot(
+    T <= N,
+
+    all(
+      species_domain_representation$target_genes <=
+        species_domain_representation$proteome_genes
+    ),
+
+    all(
+      species_domain_representation$target_genes <= T
+    ),
+
+    all(
+      N - T - species_domain_representation$proteome_genes +
+        species_domain_representation$target_genes >= 0
+    )
+  )
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.7) Perform one-sided Fisher enrichment tests
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Test whether each protein domain is overrepresented among miRNA targets
+  species_domain_enrichment <- species_domain_representation %>%
+    rowwise() %>%
+    mutate(
+      fisher_result = list(
+        fisher.test(
+          matrix(
+            c(
+              target_genes,
+              T - target_genes,
+              proteome_genes - target_genes,
+              N - T - proteome_genes + target_genes
+            ),
+            nrow = 2
+          ),
+          alternative = "greater"
+        )
+      ),
+
+      # Extract the raw Fisher p-value
+      pvalue = fisher_result$p.value,
+
+      # Extract the estimated odds ratio
+      odds_ratio = unname(fisher_result$estimate)
+    ) %>%
+    ungroup() %>%
+    select(-fisher_result) %>%
+    mutate(
+
+      # Adjust p-values using the Benjamini-Hochberg method
+      padj = p.adjust(pvalue, method = "BH")
+    )
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.8) Add protein domain descriptions
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Match InterPro accessions with their corresponding domain descriptions
+  species_domain_enrichment <- species_domain_enrichment %>%
+    left_join(
+      species_interpro_filt_df %>%
+        distinct(interpro_id, .keep_all = TRUE) %>%
+        select(interpro_id, domain_name),
+      by = "interpro_id"
+    ) %>%
+    relocate(domain_name, .after = interpro_id)
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.9) Identify significantly enriched domains
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Retain domains with FDR < 0.05 and odds ratio > 1
+  species_significant_domains <- species_domain_enrichment %>%
+    filter(
+      padj < fdr_thr,
+      odds_ratio > 1
+    ) %>%
+    arrange(padj)
+
+  # Report the number of significantly enriched domains
+  message(
+    current_species,
+    " | Significantly enriched domains: ",
+    nrow(species_significant_domains)
+  )
+
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # 2.10) Store species-specific enrichment results
+  # ───────────────────────────────────────────────────────────────────────────
+
+  # Store domain representation statistics
+  domain_representation_list[[current_species]] <-
+    species_domain_representation
+
+  # Store all protein domain enrichment results
+  domain_enrichment_list[[current_species]] <-
+    species_domain_enrichment
+
+  # Store significantly enriched protein domains
+  significant_domains_list[[current_species]] <-
+    species_significant_domains
+
+  # Release large intermediate annotation objects
+  rm(species_interpro, species_interpro_filt_df)
+  gc()
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Combine enrichment results across ancestral species
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Combine protein domain representation statistics
+domain_representation_df <- bind_rows(domain_representation_list)
+
+# Combine all domain enrichment results
+domain_enrichment_df <- bind_rows(domain_enrichment_list)
+
+# Combine significantly enriched protein domains
+significant_domains_df <- bind_rows(significant_domains_list)
+
+# Combine gene universe summary statistics
+universe_summary_df <- bind_rows(universe_summary_list)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Summarize protein domain enrichment results
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Summarize gene universe sizes and enrichment statistics by species
+enrichment_summary_df <- domain_enrichment_df %>%
+  group_by(Species) %>%
+  summarise(
+    background_genes = dplyr::first(N),
+    mirna_target_genes = dplyr::first(T),
+    target_percentage = 100 * dplyr::first(T) / dplyr::first(N),
+    total_domains = n_distinct(interpro_id),
+    domains_with_targets = sum(target_genes > 0),
+    significant_domains = sum(
+      padj < fdr_thr & odds_ratio > 1,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(significant_domains))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Review enrichment results
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Display gene universe and target coverage statistics
+print(universe_summary_df, n = Inf, width = Inf)
+
+# Display enrichment summary by ancestral species
+print(enrichment_summary_df, n = Inf, width = Inf)
+
+# Display the first 30 significantly enriched domain results
+print(
+  significant_domains_df %>%
+    select(
+      Species,
+      interpro_id,
+      domain_name,
+      proteome_genes,
+      target_genes,
+      odds_ratio,
+      pvalue,
+      padj
+    ) %>%
+    arrange(Species, padj),
+  n = 30
+)
+
+# Confirm successful completion of the ancestral enrichment analysis
+message("Ancestral domain enrichment analysis completed.")
+
+```
+
+
+# 5. Protein Domain Enrichment Heatmap
+
+```{r ancestral-domain-enrichment-heatmap}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare enrichment results
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Identify significantly enriched domains in each ancestral species
+heatmap_enrichment_df <- domain_enrichment_df %>%
+  filter(Species %in% species_order) %>%
+  mutate(
+    enriched = !is.na(padj) &
+      !is.na(odds_ratio) &
+      padj < fdr_thr &
+      odds_ratio > 1
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Select and order protein domains
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retain domains significantly enriched in at least min_species species
+domain_order_df <- heatmap_enrichment_df %>%
+  group_by(interpro_id) %>%
+  summarise(
+    domain_name = {
+      x <- sort(unique(domain_name[
+        !is.na(domain_name) & domain_name != ""
+      ]))
+      if (length(x) > 0) x[1] else "Unknown domain"
+    },
+
+    # Count species showing significant enrichment
+    n_species = n_distinct(Species[enriched]),
+
+    # Retrieve the lowest adjusted p-value among significant combinations
+    min_padj = if (any(enriched)) min(padj[enriched]) else NA_real_,
+
+    .groups = "drop"
+  ) %>%
+  filter(n_species >= min_species) %>%
+  mutate(
+    domain_label = paste(interpro_id, domain_name, sep = " | ")
+  ) %>%
+  arrange(desc(n_species), min_padj, domain_label)
+
+# Stop if no domains satisfy the enrichment criteria
+if (nrow(domain_order_df) == 0) {
+  stop("No domains satisfy the enrichment criteria.")
+}
+
+# Define the order of protein domains
+domain_order <- domain_order_df$interpro_id
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Prepare log2-transformed odds ratios
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retain log2(OR) values only for significantly enriched combinations
+# Non-significant combinations are represented as missing values
+heatmap_plot_df <- heatmap_enrichment_df %>%
+  filter(interpro_id %in% domain_order) %>%
+  mutate(
+    log2_or = ifelse(enriched, log2(odds_ratio), NA_real_)
+  ) %>%
+  select(Species, interpro_id, log2_or)
+
+# Identify finite significant log2(OR) values
+finite_vals <- heatmap_plot_df$log2_or[
+  is.finite(heatmap_plot_df$log2_or)
+]
+
+# Require at least one finite significant odds ratio
+if (length(finite_vals) == 0) {
+  stop("No finite significant odds ratios available.")
+}
+
+# Define the maximum value of the color scale
+max_log2or <- max(finite_vals)
+
+if (max_log2or <= 0) {
+  max_log2or <- 1
+}
+
+# Represent infinite positive odds ratios at the maximum color intensity
+heatmap_plot_df <- heatmap_plot_df %>%
+  mutate(
+    log2_or = ifelse(
+      is.infinite(log2_or) & log2_or > 0,
+      max_log2or,
+      log2_or
+    )
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4) Build the domain-by-species heatmap matrix
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Initialize a matrix with protein domains as rows and species as columns
+heatmap_mat <- matrix(
+  NA_real_,
+  nrow = length(domain_order),
+  ncol = length(species_order),
+  dimnames = list(domain_order, species_order)
+)
+
+# Identify the corresponding matrix positions
+row_idx <- match(heatmap_plot_df$interpro_id, domain_order)
+col_idx <- match(heatmap_plot_df$Species, species_order)
+
+# Populate the matrix with significant log2(OR) values
+heatmap_mat[cbind(row_idx, col_idx)] <- heatmap_plot_df$log2_or
+
+# Replace InterPro accessions with descriptive domain labels
+rownames(heatmap_mat) <- domain_order_df$domain_label
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 5) Define the heatmap color gradient
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Generate a light turquoise color
+light_col <- grDevices::colorRampPalette(
+  c("white", specific_col)
+)(5)[2]
+
+# Generate an intermediate turquoise color
+medium_col <- grDevices::colorRampPalette(
+  c("white", specific_col)
+)(5)[4]
+
+# Define the color scale for significant log2(OR) values
+col_fun <- circlize::colorRamp2(
+  c(0, max_log2or / 2, max_log2or),
+  c(light_col, medium_col, specific_col)
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 6) Generate the protein domain enrichment heatmap
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Create the heatmap with fixed domain and species ordering
+ancestral_domain_heatmap <- ComplexHeatmap::Heatmap(
+  heatmap_mat,
+
+  name = "log2(OR)",
+  col = col_fun,
+  na_col = ns_col,
+
+  cluster_rows = FALSE,
+  cluster_columns = FALSE,
+
+  show_row_names = TRUE,
+  row_names_side = "left",
+  row_names_gp = gpar(fontsize = 8),
+  row_names_max_width = unit(14, "cm"),
+
+  show_column_names = TRUE,
+  column_names_side = "bottom",
+  column_names_rot = 45,
+  column_names_gp = gpar(
+    fontsize = 10,
+    fontface = "italic"
+  ),
+
+  rect_gp = gpar(
+    col = "white",
+    lwd = 0.6
+  ),
+
+  row_title = NULL,
+  column_title = "Lineage-specific miRNAs",
+  column_title_gp = gpar(
+    fontsize = 12,
+    fontface = "bold"
+  ),
+
+  width = unit(7, "cm"),
+  height = unit(max(8, 0.42 * nrow(heatmap_mat)), "cm"),
+
+  show_heatmap_legend = TRUE,
+
+  heatmap_legend_param = list(
+    title = "log2(OR)",
+    at = pretty(c(0, max_log2or), n = 4),
+    legend_height = unit(4, "cm")
+  )
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 7) Export the heatmap as a PDF
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Save the ancestral protein domain enrichment heatmap
+pdf(
+  file = file.path(
+    odir_domain_ancestral_figures,
+    "01-Protein_domain_enrichment_ancestral_heatmap.pdf"
+  ),
+  width = 11,
+  height = max(5, 0.42 * nrow(heatmap_mat) / 2.54 + 2)
+)
+
+# Draw the heatmap
+ComplexHeatmap::draw(
+  ancestral_domain_heatmap,
+  heatmap_legend_side = "right"
+)
+
+dev.off()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 8) Display protein domain enrichment summary
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Display the selected domains and their enrichment recurrence
+print(domain_order_df, n = Inf)
+
+# Report the number of retained domains
+message("Total domains retained: ", nrow(domain_order_df))
+
+# Report heatmap dimensions
+message(
+  "Heatmap dimensions: ",
+  nrow(heatmap_mat),
+  " domains x ",
+  ncol(heatmap_mat),
+  " species"
+)
+
+```
+
+
+# 6. Supplementary Table Export
+
+```{r ancestral-domain-enrichment-table-export}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1) Prepare supplementary protein domain enrichment table
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Retrieve plant family information from species metadata
+species_family_df <- sp_names %>%
+  select(
+    Species,
+    Species_family
+  ) %>%
+  distinct()
+
+# Add taxonomic information to significantly enriched protein domains
+df_significant_domains <- significant_domains_df %>%
+  left_join(
+    species_family_df,
+    by = "Species"
+  ) %>%
+  arrange(Species, padj) %>%
+  transmute(
+    Species,
+    `Plant Family` = Species_family,
+    `InterPro accession` = interpro_id,
+    `Domain description` = domain_name,
+    `Proteome genes` = proteome_genes,
+    `Target genes` = target_genes,
+    `Odds ratio` = odds_ratio,
+    `P-value` = pvalue,
+    FDR = padj
+  )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2) Export supplementary table as an Excel file
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Save significantly enriched protein domains to the ancestral tables directory
+writexl::write_xlsx(
+  df_significant_domains,
+  path = file.path(
+    odir_domain_ancestral_tables,
+    "01-Protein_domain_enrichment_ancestral.xlsx"
+  )
+)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3) Supplementary table legend
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Table Sx. Significantly enriched protein domains among predicted target
+# genes of lineage-specific miRNAs in Chlamydomonas reinhardtii, Marchantia
+# polymorpha and Physcomitrium patens. Lineage-specific miRNAs were
+# identified by evaluating their presence across reference species using
+# miRBase, PmiREN and sRNAanno. Predicted miRNA-target interactions were
+# obtained using psRNATarget (expectation score <= 3).
+#
+# Protein domain enrichment was evaluated using a one-sided Fisher's exact
+# test, with the Pfam/InterPro-annotated gene set of each species serving as
+# the background. Only Pfam annotations associated with valid InterPro
+# identifiers were considered. Disease resistance-related domains were
+# grouped according to the criteria applied in the ancestral analysis.
+# P-values were adjusted using the Benjamini-Hochberg method.
+# Domains with FDR < 0.05 and odds ratio > 1 were considered significantly
+# enriched.
+#
+# The table reports species, taxonomic family, InterPro accession, protein
+# domain description, number of genes containing the domain in the annotated
+# proteome, number of miRNA-targeted genes containing the domain, odds ratio,
+# raw p-value and FDR-adjusted p-value.
+#
+# All significantly enriched protein domains are included, regardless of
+# their recurrence across species. Infinite odds ratios are indicated as
+# "Inf".
+#
+# File: 01-Protein_domain_enrichment_ancestral.xlsx
+
+```

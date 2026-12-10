@@ -17,7 +17,7 @@ The analytical workflow followed in this study consisted of two main stages:
 1. **Identification of Stress-Responsive miRNAs:** Trimming, alignment, differential expression analysis, and miRNA annotation under stress conditions. This core stage was managed via the [miRdeX-nf](https://github.com/antoglz/miRdeX-nf) pipeline.
 2. **Global Analysis of miRNA-Mediated Stress Responses:** Downstream analysis across multiple species and stress types to identify global and specific regulatory patterns in miRNA-mediated stress responses across Viridiplantae.
 
-Detailed information regarding script execution order, pipeline commands, and external inputs is available in the [**Analysis Workflow Guide**](./01-Docs/02-Analysis_workflow.md), while the specific software, tool, and package versions utilized across both stages are documented in [**Software Versions**](./01-Docs/01-Software_versions.md).
+Detailed information regarding script execution order, pipeline commands, and external inputs is available in the [Analysis Workflow Guide](./01-Docs/02-Analysis_workflow.md), while the specific software, tool, and package versions utilized across both stages are documented in [Software Versions](./01-Docs/01-Software_versions.md).
 
 ## Citation & License
 
