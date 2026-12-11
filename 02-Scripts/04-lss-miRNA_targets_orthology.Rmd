@@ -1,5 +1,5 @@
 ---
-title: "Global_analysis"
+title: "lss-miRNA targets orthology"
 author: "Antonio"
 date: "2025-07-02"
 output: html_document
@@ -864,7 +864,7 @@ p_waffle_orth_ligth <- waffle(waffle_percent,
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Create the output directory
-output_dir_dist <- "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/Global_analysis_canonical_miRNAs/02-Results/08-Orthology"
+output_dir_dist <- odir_famspec_orth_gene
 if (!dir.exists(output_dir_dist)) dir.create(output_dir_dist, recursive = TRUE)
 
 # Save the plots

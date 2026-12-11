@@ -1,5 +1,5 @@
 ---
-title: "Global_analysis"
+title: "Tracheophyta PD network"
 author: "Antonio"
 date: "2025-07-02"
 output: html_document
@@ -967,7 +967,7 @@ df_boxplot_orth_intermediate_module <- df_boxplot_orth_intermediate_base %>%
   distinct()
 
 # 3.2.1) DRRI
-df_boxplot_drri_intermediate_base <- res_plots_gen$tables$df_rri %>%
+df_boxplot_drri_intermediate_base <- res_plots_int$tables$df_rri %>%
   dplyr::select(
     local_label,
     ipr_acc,

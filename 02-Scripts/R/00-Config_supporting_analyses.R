@@ -38,6 +38,7 @@ supporting_output_dir <- file.path(oroot_path, "08-Supporting_analyses")
 
 # Shared inputs are defined in 00-Config.R
 # Retain supplementary aliases where used by existing analyses
+# Reference protein sequences for angiosperm species
 pep_dir <- pep_dir_path
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -172,19 +173,24 @@ ancestral_species_inputs <- data.frame(
     "03-Chlamydomonas_reinhardtii"
   ),
   psrnatarget = c(
-    "02-psRNATarget_output/Physcomitrium_patens_psrnatarget_results.tsv",
-    "02-psRNATarget_output/Marchantia_polymorpha_psrnatarget_results.tsv",
-    "02-psRNATarget_output/Chlamydomonas_reinhardtii_psrnatarget_results.tsv"
+    "03-psRNATarget_output/Physcomitrium_patens_psrnatarget_results.tsv",
+    "03-psRNATarget_output/Marchantia_polymorpha_psrnatarget_results.tsv",
+    "03-psRNATarget_output/Chlamydomonas_reinhardtii_psrnatarget_results.tsv"
   ),
   interproscan = c(
-    "03-InterProScan_output/Physcomitrium_patens_interproscan_results.tsv",
-    "03-InterProScan_output/Marchantia_polymorpha_interproscan_results.tsv",
-    "03-InterProScan_output/Chlamydomonas_reinhardtii_interproscan_results.tsv"
+    "04-InterProScan_output/Physcomitrium_patens_interproscan_results.tsv",
+    "04-InterProScan_output/Marchantia_polymorpha_interproscan_results.tsv",
+    "04-InterProScan_output/Chlamydomonas_reinhardtii_interproscan_results.tsv"
   ),
   cdna_dir = c(
-    "01-cDNA_seqs",
-    "01-cDNA_seqs",
-    "01-cDNA_seqs"
+    "01-Species_cDNA",
+    "01-Species_cDNA",
+    "01-Species_cDNA"
+  ),
+  pep_dir = c(
+    "02-Species_pep",
+    "02-Species_pep",
+    "02-Species_pep"
   ),
   normalize_ipr = c(FALSE, TRUE, FALSE),
   stringsAsFactors = FALSE
@@ -538,6 +544,11 @@ ancestral_cdna_directories <- file.path(
   ancestral_species_inputs$cdna_dir
 )
 
+ancestral_pep_directories <- file.path(
+  ancestral_input_dirs,
+  ancestral_species_inputs$pep_dir
+)
+
 # Define required ancestral analysis files
 ancestral_required_files <- c(
   mirbase_fasta_file,
@@ -550,8 +561,8 @@ ancestral_required_files <- c(
 # Define required ancestral analysis directories
 ancestral_required_directories <- c(
   ancestral_dir,
-  pep_dir,
-  ancestral_cdna_directories
+  ancestral_cdna_directories,
+  ancestral_pep_directories
 )
 
 # Identify missing ancestral input files

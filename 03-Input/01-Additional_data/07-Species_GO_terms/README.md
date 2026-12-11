@@ -1,6 +1,6 @@
-# Species GO annotation tables
+# Angiosperm GO annotation tables
 
-This directory contains the Gene Ontology (GO) annotation tables retrieved from Ensembl BioMart for each species included in the study.
+This directory contains the Gene Ontology (GO) annotation tables retrieved from Ensembl BioMart for the angiosperm species analyzed in this study.
 
 One tab-separated annotation table is expected per species.
 

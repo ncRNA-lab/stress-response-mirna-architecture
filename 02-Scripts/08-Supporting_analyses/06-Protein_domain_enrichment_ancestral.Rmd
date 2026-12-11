@@ -280,7 +280,11 @@ if (
 
 # Locate protein FASTA files for the three ancestral species
 pep_files <- list.files(
-  pep_dir,
+  c(
+    marchantia_pep_path,
+    physcomitrium_pep_path,
+    chlamydomonas_pep_path
+  ),
   pattern = "\\.(fa|faa|fasta|pep)(\\.gz)?$",
   full.names = TRUE,
   ignore.case = TRUE

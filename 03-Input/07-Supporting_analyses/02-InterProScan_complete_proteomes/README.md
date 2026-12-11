@@ -1,6 +1,10 @@
 # InterProScan complete-proteome annotation files
 
-This directory contains **species-specific protein domain annotation tables obtained by running InterProScan on complete reference proteomes**. These annotations provide the proteome background for the supporting protein domain enrichment analyses. These data differ from `03-Input/05-InterProScan_output/`, which contains InterProScan results for **predicted miRNA target proteins**, pooled by miRNA generality group. Both input datasets serve different purposes and should be retained separately.
+This directory contains species-specific protein domain annotation tables obtained by running InterProScan on the complete reference proteomes of all 18 species analyzed in this study, including 15 angiosperm species, two Bryophyta species, and one Chlorophyta species.
+
+These annotations provide the proteome background for the supporting protein domain enrichment analyses.
+
+These data differ from the InterProScan results for predicted miRNA target proteins stored under `03-Input/05-InterProScan_output/` and in the species-specific subdirectories under `03-Input/06-Ancestral_species_data/`. These input datasets serve different purposes and should be retained separately.
 
 Expected directory contents:
 
@@ -11,7 +15,19 @@ Expected directory contents:
 ├── Brassica_napus.tsv
 ├── Brassica_rapa.tsv
 ├── Capsicum_annuum.tsv
-├── ...
+├── Chlamydomonas_reinhardtii.tsv
+├── Cucumis_melo.tsv
+├── Glycine_max.tsv
+├── Marchantia_polymorpha.tsv
+├── Medicago_truncatula.tsv
+├── Musa_acuminata.tsv
+├── Oryza_sativa.tsv
+├── Physcomitrium_patens.tsv
+├── Solanum_lycopersicum.tsv
+├── Solanum_tuberosum.tsv
+├── Triticum_aestivum.tsv
+├── Vitis_vinifera.tsv
+├── Zea_mays.tsv
 └── README.md
 ```
 
@@ -26,4 +42,4 @@ PAC:32956007.CDS.1	dc3c6e0e231d9701a80f540a25f853ed	258	CDD	cd00051	EFh	113	173	
 PAC:32956007.CDS.1	dc3c6e0e231d9701a80f540a25f853ed	258	Gene3D	G3DSA:1.10.238.10	-	186	256	2.7E-21	T	30-04-2026	-	-	-	-
 ```
 
-Long pathway annotation fields were shortened here using `...` for readability.
+Column headers are included in this example for readability. Long pathway annotation fields were shortened using `...`.

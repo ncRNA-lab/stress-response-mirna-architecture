@@ -1,6 +1,8 @@
-# Species cDNA sequence files
+# Angiosperm cDNA sequence files
 
-This directory contains the species-specific cDNA reference sequence datasets obtained from Ensembl Plants and used for miRNA target prediction analyses. One FASTA file is expected per species.
+This directory contains the species-specific cDNA reference sequence datasets obtained from Ensembl Plants for the angiosperm species analyzed in this study. These sequences were used for miRNA target prediction analyses. One FASTA file is expected per species.
+
+The cDNA reference sequences for Bryophyta and Chlorophyta are stored separately in their respective subdirectories under `03-Input/06-Ancestral_species_data/`.
 
 Expected file name format:
 

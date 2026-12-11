@@ -1,6 +1,8 @@
-# Species peptide sequence files
+# Angiosperm peptide sequence files
 
-This directory contains the species-specific protein sequence datasets (`.pep`) obtained from Ensembl Plants and used for orthology inference analyses with OrthoFinder. One FASTA file is expected per species.
+This directory contains the species-specific protein sequence datasets (`.pep`) obtained from Ensembl Plants for the angiosperm species analyzed in this study. These sequences were used for orthology inference analyses with OrthoFinder. One FASTA file is expected per species.
+
+The protein reference sequences for Bryophyta and Chlorophyta are stored separately in their respective subdirectories under `03-Input/06-Ancestral_species_data/`.
 
 Expected file name format:
 

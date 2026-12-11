@@ -2,7 +2,7 @@
 
 ## 1. miRdeX-nf Dependencies
 
-**Workflow Engine:** Nextflow (v24.10.4)
+**Workflow Engine:** Nextflow (v26.04.0)
 
 **Pipeline:** miRdeX-nf (v1.0.0)
 

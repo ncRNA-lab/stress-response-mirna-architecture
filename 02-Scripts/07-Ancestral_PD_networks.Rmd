@@ -1,5 +1,5 @@
 ---
-title: "Global_analysis"
+title: "Ancestral PD networks"
 author: "Antonio"
 date: "2025-07-02"
 output: html_document
@@ -194,15 +194,81 @@ mirna_targets_specific_domains_chlam <- get_ancestral_specific_miRNA_target_doma
 # 2.1) Retrieve only psRNATarget annotations for bryophyte- and chlorophyte-specific miRNAs
 # ───────────────────────────────────────────────────────────────────────────────────────
 
-# Get the psRNATarget results linked to proteins Identifiers.
+# Create temporary directories to combine angiosperm and ancestral input files
+combined_pep_dir <- tempfile("combined_pep_")
+combined_psrnatarget_dir <- tempfile("combined_psrnatarget_")
+
+dir.create(combined_pep_dir)
+dir.create(combined_psrnatarget_dir)
+
+# Collect protein FASTA files from all species
+pep_files <- list.files(
+  path = c(
+    pep_dir_path,
+    marchantia_pep_path,
+    physcomitrium_pep_path,
+    chlamydomonas_pep_path
+  ),
+  pattern = "\\.pep\\.all\\.fa$",
+  full.names = TRUE
+)
+
+# Create symbolic links to protein FASTA files
+stopifnot(all(file.symlink(
+  from = normalizePath(pep_files),
+  to = file.path(
+    combined_pep_dir,
+    basename(pep_files)
+  )
+)))
+
+# Collect angiosperm psRNATarget results
+psrnatarget_files <- list.files(
+  path = psrnatarget_dir_path,
+  pattern = "_psRNATarget.*expect_le3\\.tsv$",
+  full.names = TRUE
+)
+
+# Create symbolic links to angiosperm psRNATarget results
+stopifnot(all(file.symlink(
+  from = normalizePath(psrnatarget_files),
+  to = file.path(
+    combined_psrnatarget_dir,
+    basename(psrnatarget_files)
+  )
+)))
+
+# Create symbolic links to ancestral psRNATarget results using filenames
+# compatible with the original file-matching function
+stopifnot(all(file.symlink(
+  from = normalizePath(c(
+    marchantia_psrnatarget_path,
+    physcomitrium_psrnatarget_path,
+    chlamydomonas_psrnatarget_path
+  )),
+  to = file.path(
+    combined_psrnatarget_dir,
+    c(
+      "Marchantia_polymorpha_psRNATarget.expect_le3.tsv",
+      "Physcomitrium_patens_psRNATarget.expect_le3.tsv",
+      "Chlamydomonas_reinhardtii_psRNATarget.expect_le3.tsv"
+    )
+  )
+)))
+
+# Get the psRNATarget results linked to protein identifiers
 psRNAtarget_protein_df_all <- build_master_table_psRNAtarget_proteins(
-  pep_dir_path         = pep_dir_path,
-  psrnatarget_dir_path = psrnatarget_dir_path
-  ) %>%
+  pep_dir_path         = combined_pep_dir,
+  psrnatarget_dir_path = combined_psrnatarget_dir
+) %>%
   dplyr::rename(
     protein     = prot_fasta_id,
     GO_gene_id  = prot_gene_key
   )
+
+# Remove temporary directories and symbolic links
+unlink(combined_pep_dir, recursive = TRUE)
+unlink(combined_psrnatarget_dir, recursive = TRUE)
 
 # Get specific miRNA from bryophyta and chlorophyta species
 mirna_ancestral_specific <- unique(c(
@@ -218,10 +284,9 @@ psRNAtarget_protein_specific_ancestral_df <- psRNAtarget_protein_df_all %>%
 # Combine psRNATarget results from tracheophyte species-specific and ancestral miRNAs into one dataframe
 # Ancestral family-specific + Tracheophyta family-specific
 psRNAtarget_protein_tracheophyta_with_ancestral_FamSpecific_df <- rbind(
-    psRNAtarget_protein_specific_ancestral_df,
-    psRNAtarget_protein_tracheophyta_FamSpecific_df
+  psRNAtarget_protein_specific_ancestral_df,
+  psRNAtarget_protein_tracheophyta_FamSpecific_df
 )
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 3) Retrieve ortholog pairs from targets regulated by family-specific miRNAs
@@ -1131,7 +1196,7 @@ df_boxplot_drri_chlam_base <- plots_chlam$tables$df_rri %>%
   arrange(
     match(
       paste(Module, `Protein domain`),
-      paste(df_boxplot_orth_bryo_base$Module, df_boxplot_orth_bryo_base$`Protein domain`)
+      paste(df_boxplot_orth_chlam_base$Module, df_boxplot_orth_chlam_base$`Protein domain`)
     )
   )
 
@@ -1213,457 +1278,5 @@ write_xlsx(df_boxplot_drri_chlam_domain, path = paste0(paper_out_dir, "/24-FamSp
 write_xlsx(df_boxplot_drri_chlam_module, path = paste0(paper_out_dir, "/24-FamSpec_Chlorophyta_boxplot_DRRI_modules.xlsx"))
 write_xlsx(dumbell_orth_paper, path = paste0(paper_out_dir, "/25-FamSpec_Network_integration_Dumbbell_orthology.xlsx"))
 write_xlsx(dumbell_drri_paper, path = paste0(paper_out_dir, "/25-FamSpec_Network_integration_Dumbbell_DRRI.xlsx"))
-
-
-```
-
-
-## BONUS: Analysis of Brypophyta conserverd miRNA targets
-
-# Input/output
-
-```{r}
-
-
-# miRNA classification list
-miRNA_class_list <- readRDS(file.path("/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/03-Output_new/00-Checkpoint_data/02-miRNA_classification/01-miRNA_class_list.rds"))
-
-# miRNAs classified as not-General
-miRNAs_no_general <- as.character(miRNA_class_list$table$miRNAs[miRNA_class_list$table$Classification != "General"])
-
-# Tracheophyta psRNATarget-Protein dataframes for generalist miRNAs
-psRNAtarget_protein_tracheophyta_all_df <- readRDS(file.path(idir_checkpoints_orth, "psRNAtarget_protein_tracheophyta_df.rds"))
-psRNAtarget_protein_tracheophyta_generalist_df <- psRNAtarget_protein_tracheophyta_all_df %>%
-  filter(!psRNATarget_miRNA %in% miRNAs_no_general)
-
-# Marchantia required dataframes
-marchantia_cdna_path      <- paste0(marchantia_dir_path, "04-cDNA_seqs/")
-marchantia_psrnatarget_path  <- paste0(marchantia_dir_path, "06-psRNATarget/Marchantia_polymorpha_all_psRNATarget.expect_le3.tsv")
-
-# Physcomitrium requited dataframes
-physcomitrium_psrnatarget_path  <- paste0(physcomitrium_dir_path, "10-psRNATarget/03-psRNATarget_results/Physcomitrium_patens_all_psRNATarget.expect_le3.tsv")
-physcomitrium_cdna_path   <- paste0(physcomitrium_dir_path, "10-psRNATarget/02-Fasta_cdna_input")
-
-# InterProScan Results
-bryophyta_conserved_interproscan_path <- "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/02-Input/06-Ancestral_species_data/05-Bryophyta_Conserved_miRNAs_targets_InterProScan_results/Marchantia_and_Physcomitrium_bryophyta_conserved_targets.fa.tsv"
-
-```
-
-
-# Sequence Extraction of CONSERVED miRNAs in Bryophyta
-
-```{r}
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 1) Vectors of Stress-responsive miRNAs in Chlamydomonas reinhardtii
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Conserved miRNAs in Bryophyta (Not tested in stress in this study). Source: https://doi.org/10.1093/jxb/erac098
-miRNAs_conserved_bryophyta<- c(
-  "miR160", "miR165", "miR166", "miR170", "miR171", "miR319", "miR159", "miR408",
-   "miR536"
-)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 2) Create a list with the stress-responsive miRNAs of Chlamydomonas
-# ─────────────────────────────────────────────────────────────────────────────
-
-# List of unique miRNAs
-bryo_conserved_mirna_list <- list(
-  "Conserved"   = miRNAs_conserved_bryophyta
-)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 3) Create a FASTA file with the stress-responsive miRNAs of Chlamydomonas
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Physcomitrella patens
-build_mirna_fasta(mirna_list = bryo_conserved_mirna_list,
-                  mirbase_fasta_file = mirbase_fasta_file,
-                  output_fasta = paste0(odir_seqs_bryo, "/01-Conserved_miRNAs_Physcomitrella_miRBase_DNA.fa"),
-                  species_prefix = "ppt")
-
-# Marchantia polymorpha
-build_mirna_fasta_mpo(
-  mirna_list   = bryo_conserved_mirna_list,
-  psrna_csv    = "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/02-Input/06-Ancestral_species_data/01-Marchantia_polymorpha/01-miRNAs_identified_in_PMC4788410/Supp_Table_S1.csv",
-  output_fasta = paste0(odir_seqs_bryo, "/02-Conserved_miRNAs_Marchantia_miRBase_DNA.fa")
-)
-```
-
-
-# Create pep FASTA file of Bryophyta conserved miRNA targets (Input for InterProScan)
-
-```{r}
-
-
-# Marchantia polymorpha
-extract_target_protein_sequences(
-  psrnatarget_path   = "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/02-Input/06-Ancestral_species_data/01-Marchantia_polymorpha/06-psRNATarget/02-Bryophyta_conserved/targets_miRNA_conserved_Marchantia.expect_le3.tsv",
-  pep_fasta_path     = "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/02-Input/06-Ancestral_species_data/01-Marchantia_polymorpha/05-protein_seqs/Marchantia_polymorpha.MpTak1_v7.1.pep.all.fa",
-  output_fasta_path  = "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/02-Input/06-Ancestral_species_data/01-Marchantia_polymorpha/07-InterProScan/02-Bryophyta_conserved/01-Input_protein_targets/Marchantia_polymorpha.MpTak1_v7.1.pep.bryophyta_conserved_targets.fa"
-)
-
-# Physcomitrium patens
-extract_target_protein_sequences(
-  psrnatarget_path   = "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/02-Input/06-Ancestral_species_data/02-Physcomitrium_patens/10-psRNATarget/02-Bryophyta_conserved/targets_miRNA_conserved_Physcomitrella_all.expect_le3.tsv",
-  pep_fasta_path     = "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/02-Input/01-Additional_data/05-Species_pep_30_10_2025/Physcomitrium_patens.Phypa_V3.pep.all.fa",
-  output_fasta_path  = "/Users/antoniogonzalezsanchez/Desktop/miRNA_paper_analysis/02-Input/06-Ancestral_species_data/02-Physcomitrium_patens/11-InterProScan/02-Bryophyta_conserved/01-Fasta_protein_input/Physcomitrium_patens_conserved_targets.fa"
-)
-```
-
-
-
-# Post-InterProScan
-
-```{r}
-
-get_bryophyta_conserved_miRNA_target_domains <- function(
-    species_name,
-    psRNATarget_path,
-    interproscan_path,
-    cdna_dir_path,
-    sp_names,
-    expectation_cutoff = 3,
-    generalist_miRNAs = NULL
-) {
-  suppressPackageStartupMessages({
-    library(dplyr)
-    library(tidyr)
-    library(readr)
-    library(stringr)
-    library(purrr)
-    library(tibble)
-  })
-  
-  # ─────────────────────────────────────────────────────────────────────────────
-  # Step 0. Derive species key from species name
-  # ─────────────────────────────────────────────────────────────────────────────
-  cdna_species_key <- gsub(" ", "_", species_name)
-  
-  # ─────────────────────────────────────────────────────────────────────────────
-  # Step 1. Read psRNATarget and keep confident interactions
-  # ─────────────────────────────────────────────────────────────────────────────
-  ps_df <- read_tsv(
-    psRNATarget_path,
-    comment = "#",
-    show_col_types = FALSE
-  ) %>%
-    filter(Expectation <= expectation_cutoff) %>%
-    dplyr::select(miRNA = miRNA_Acc., Target_Acc.) %>%
-    distinct() %>%
-    separate(
-      col  = miRNA,
-      into = c("UID", "miRNA"),
-      sep  = "\\|",
-      remove = TRUE
-    )
-  
-  # ─────────────────────────────────────────────────────────────────────────────
-  # Step 1b. Add GO gene ID using cDNA FASTA headers, if available
-  # ─────────────────────────────────────────────────────────────────────────────
-  cdna_tbl <- parse_cdna_headers(
-    dir_path    = cdna_dir_path,
-    species_key = cdna_species_key
-  )
-  
-  if (is.null(cdna_tbl)) {
-    message("Note: No cDNA FASTA found / parsed for ", species_name,
-            ". GO_gene_id will be set to NA.")
-    ps_df <- ps_df %>%
-      mutate(GO_gene_id = NA_character_) %>%
-      dplyr::rename(Transcript_id = Target_Acc.)
-  } else {
-    tx2gene <- cdna_tbl %>%
-      transmute(
-        Transcript_id = transcript_id,
-        GO_gene_id    = gene
-      ) %>%
-      distinct() %>%
-      filter(!is.na(Transcript_id), Transcript_id != "")
-    
-    ps_df <- ps_df %>%
-      left_join(tx2gene, by = c("Target_Acc." = "Transcript_id")) %>%
-      dplyr::rename(Transcript_id = Target_Acc.)
-  }
-  
-  # ─────────────────────────────────────────────────────────────────────────────
-  # Step 2. Read InterProScan and normalize target IDs if requested
-  # ─────────────────────────────────────────────────────────────────────────────
-  ipr_df <- read_tsv(
-    interproscan_path,
-    col_names = c(
-      "Target_Acc", "md5", "length", "db", "signature_acc", "signature_desc",
-      "start", "end", "score", "status", "date", "ipr_acc", "ipr_desc",
-      "go_terms", "pathways"
-    ),
-    show_col_types = FALSE
-  )
-  
-  # ─────────────────────────────────────────────────────────────────────────────
-  # Step 3. Merge psRNATarget with InterProScan annotations
-  # ─────────────────────────────────────────────────────────────────────────────
-  mirna_targets_annot <- ps_df %>%
-    left_join(
-      ipr_df,
-      by = c("Transcript_id" = "Target_Acc"),
-      relationship = "many-to-many"
-    ) %>%
-    mutate(Species = species_name)
-  
-  # ─────────────────────────────────────────────────────────────────────────────
-  # Step 5. Keep only Generalist miRNAs
-  # ─────────────────────────────────────────────────────────────────────────────
-
-  mirna_generalist <- mirna_targets_annot %>%
-    filter(miRNA %in% generalist_miRNAs)
-  
-  # Add plant family
-  mirna_generalist <- add_family(mirna_generalist, sp_names)
-  
-  # Optional message for unmapped transcripts
-  unmapped_n <- sum(is.na(mirna_generalist$GO_gene_id))
-  if (unmapped_n > 0) {
-    message(
-      "Note: ", unmapped_n,
-      " target transcripts could not be mapped to a GO_gene_id from cDNA headers."
-    )
-  }
-  
-  return(mirna_generalist)
-}
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-# CONSERVED BRYOPHYTA + GENERALIST TRACHEOPHYTA PIPELINE
-# ═════════════════════════════════════════════════════════════════════════════
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 1) Get InterPro annotations for predicted miRNA targets (DOMAINS)
-# ─────────────────────────────────────────────────────────────────────────────
-generalist_miRNAs_v <- c("miR160", "miR165", "miR166", "miR170", "miR171", "miR319", "miR159", "miR536")
-
-
-# Retrieve InterPro domain annotations for genes predicted as targets
-# of Physcomitrium patens conserved miRNAs based on psRNATarget
-mirna_targets_conserved_domains_phys <- get_bryophyta_conserved_miRNA_target_domains(
-  species_name                       = "Physcomitrium patens",
-  psRNATarget_path                   = physcomitrium_psrnatarget_path,
-  interproscan_path                  = bryophyta_conserved_interproscan_path,
-  cdna_dir_path                      = physcomitrium_cdna_path,
-  sp_names                           = sp_names,
-  expectation_cutoff                 = 3,
-  generalist_miRNAs                  = generalist_miRNAs_v
-)
-
-# Retrieve InterPro domain annotations for genes predicted as targets
-# of Marchantia polymorpha conserved miRNAs based on psRNATarget
-mirna_targets_conserved_domains_march <- get_bryophyta_conserved_miRNA_target_domains(
-  species_name                       = "Marchantia polymorpha",
-  psRNATarget_path                   = marchantia_psrnatarget_path,
-  interproscan_path                  = bryophyta_conserved_interproscan_path,
-  cdna_dir_path                      = marchantia_cdna_path,
-  sp_names                           = sp_names,
-  expectation_cutoff                 = 3,
-  generalist_miRNAs                  = generalist_miRNAs_v
-)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 2) Build psRNAtarget_protein_df for conserved bryophyta miRNAs
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Extract unique conserved miRNAs from both bryophyte species
-mirna_bryophyta_conserved <- unique(c(
-  unique(mirna_targets_conserved_domains_phys$miRNA),
-  unique(mirna_targets_conserved_domains_march$miRNA)
-))
-
-# Filter master psRNATarget-protein table to conserved bryophyta miRNAs
-psRNAtarget_protein_conserved_bryophyta_df <- psRNAtarget_protein_df_all %>%
-  dplyr::filter(psRNATarget_miRNA %in% mirna_bryophyta_conserved)
-
-# Combine conserved bryophyta and generalist tracheophyta psRNATarget results
-psRNAtarget_protein_bryophyta_conserved_with_trach_generalist_df <- rbind(
-  psRNAtarget_protein_conserved_bryophyta_df,
-  psRNAtarget_protein_tracheophyta_generalist_df
-)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 3) Retrieve ortholog pairs from targets regulated by conserved bryophyta
-#    and generalist tracheophyta miRNAs
-# ─────────────────────────────────────────────────────────────────────────────
-
-# 3.1. Get ortholog pairs where BOTH genes are regulated by at least one miRNA
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Reuse existing OrthoFinder TSV files
-orthofinder_tsv_files_with_bryo_and_chlam <- list.files(
-  path       = orthofinder_all_ancestral_dir_path,
-  pattern    = "\\.tsv$",
-  full.names = TRUE
-)
-
-# Get ortholog pairs for conserved bryophyta + generalist tracheophyta targets
-orth_pairs_conserved_bryo_and_trach_generalist <- purrr::map_dfr(
-  orthofinder_tsv_files_with_bryo_and_chlam,
-  ~ get_mirna_regulated_ortholog_pairs(
-    f         = .x,
-    annot_pep = psRNAtarget_protein_bryophyta_conserved_with_trach_generalist_df
-  )
-)
-
-# 3.2. Add plant-family annotation to ortholog pairs
-# ─────────────────────────────────────────────────────────────────────────────
-
-orth_pairs_conserved_bryo_and_trach_generalist_with_fam <-
-  orth_pairs_conserved_bryo_and_trach_generalist %>%
-  # Add family of focal species
-  dplyr::left_join(sp2fam, by = c("Species_focal" = "Species")) %>%
-  dplyr::rename(Family_focal = Species_family) %>%
-  # Add family of ortholog species
-  dplyr::left_join(sp2fam, by = c("Species_ortholog" = "Species")) %>%
-  dplyr::rename(Family_ortholog = Species_family) %>%
-  # Flag whether focal and ortholog belong to the same family
-  dplyr::mutate(same_family = Family_focal == Family_ortholog)
-
-```
-
-
-# Build the PD co-occurrence networks for Bryophyta and Chlamydomonas
-
-```{r}
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 1. Create Network dataframes
-# ─────────────────────────────────────────────────────────────────────────────
-
-library(visNetwork)
-
-# Color # Color palette
-pal <- colorRampPalette(c("#4A6FA5", "#dcdcdc", "#c24a3a"))
-
-# Create a base network dataframes for Bryophyta miRNA targets
-net_bryo_gen <- build_domain_network_data_ancestral(
-  targets_df = bind_rows(
-    mirna_targets_conserved_domains_phys,
-    mirna_targets_conserved_domains_march
-  ),
-  orth_pairs_df = orth_pairs_conserved_bryo_and_trach_generalist_with_fam,
-  sp2fam = sp2fam,
-  pal = pal,
-  clade = "bryophyta"
-)
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 2. Select connected nodes or nodes with RRI > 0.75
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Bryophyta
-net_bryo_dfs <- list(
-  nodes = filter_nodes_by_edges_or_min_rri(
-    nodes = net_bryo_gen$nodes_gene,
-    edges = net_bryo_gen$edges_gene,
-    min_median_rri_genes = 0.2
-  ),
-  edges= net_bryo_gen$edges_gene
-)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 2. Prepare Edges dataframes for Cytoscape
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Intermediate
-Conserved_bryo_network_dfs <- prepare_network_for_cytoscape(
-  nodes_df = net_bryo_dfs$nodes, 
-  edges_df = net_bryo_dfs$edges
-)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 3. Create the Module identifiers
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Execute assign_module_labels_clades function to obtain new NODES dataframes 
-unified_module_names_clades <- assign_module_labels_clades(
-  net_fam_spec              = FamSpec_network_label_summary,
-  nodes_generalist          = Generalist_network_dfs$nodes,
-  nodes_intermediate        = Intermediate_network_dfs$nodes,
-  summary_generalist_full   = Generalist_network_label_summary,
-  summary_intermediate_full = Intermediate_network_label_summary,
-  net_bryophyta             = FS_bryo_network_dfs,
-  net_chlorophyta           = FS_chlam_network_dfs
-)
-
-# Update the Tracheophyta Family-specific table
-FamSpec_network_dfs$nodes <- FamSpec_network_dfs$nodes %>%
-  dplyr::mutate(
-    local_label      = stringr::str_replace(local_label,      "^MFS", "MT"),
-    module_new_label = stringr::str_replace(module_new_label, "^MFS", "MT")
-  )
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 4. Update networks dataframes
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Bryophyta
-net_bryo_updated_dfs  <- list(
-  nodes = unified_module_names_clades$bryophyta$nodes_labeled,
-  edges = FS_bryo_network_dfs$edges
-)
-
-# Chlamydomonas
-net_chlam_updated_dfs  <- list(
-  nodes = unified_module_names_clades$chlorophyta$nodes_labeled,
-  edges = FS_chlam_network_dfs$edges
-)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 5. Build Bryophyta and Chamydomonas networks
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Bryophyta
-network_bryo_conserved <- visNetwork(Conserved_bryo_network_dfs$nodes, Conserved_bryo_network_dfs$edges, height = "1000px", width = "100%") %>%
-  visOptions(highlightNearest = TRUE, nodesIdSelection = TRUE) %>%
-  visEdges(smooth = FALSE, scaling = list(min = 1, max = 15)) %>%
-  visNodes(scaling = list(min = 10, max = 40)) %>%
-  visPhysics(solver = "forceAtlas2Based", stabilization = TRUE)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 6. Save the networks
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Save the GENE network dataframe
-visSave(network_bryo,
-        file = paste0(odir_networks_bryo, "/01-Network_bryophyta.html"),
-        selfcontained = TRUE)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# 7. Save dataframes for Cytoscape
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Generalist
-write.table(net_bryo_updated_dfs$nodes,
-            paste0(odir_cytoscape_bryo, "/01-Bryophyta_nodes.tsv"),
-            sep="\t",
-            row.names=FALSE,
-            quote = FALSE)
-write.table(net_bryo_updated_dfs$edges,
-            paste0(odir_cytoscape_bryo, "/02-Bryophyta_edges.tsv"),
-            sep="\t",
-            row.names=FALSE,
-            quote = FALSE)
-
-# Intermediate
-write.table(net_chlam_updated_dfs$nodes,
-            paste0(odir_cytoscape_chlam, "/01-Chlamydomonas_nodes.tsv"),
-            sep="\t",
-            row.names=FALSE,
-            quote = FALSE)
-write.table(net_chlam_updated_dfs$edges,
-            paste0(odir_cytoscape_chlam, "/02-Chlamydomonas_edges.tsv"),
-            sep="\t",
-            row.names=FALSE,
-            quote = FALSE)
 
 ```

@@ -1,11 +1,17 @@
-# psRNATarget output files
+# Angiosperm psRNATarget output files
 
-This directory contains the filtered psRNATarget prediction results generated for each species analyzed in the study. One tab-separated file is expected per species. Only interactions with expectation score ≤ 3.0 were retained.
+This directory contains the filtered psRNATarget prediction results generated for the angiosperm species analyzed in this study. Target predictions were performed using stress-responsive canonical miRNA sequences identified through miRdeX-nf and species-specific cDNA reference sequences.
+
+One tab-separated file is expected per species. Only interactions with an expectation score ≤ 3.0 were retained.
+
+The psRNATarget prediction results for Bryophyta and Chlorophyta are stored separately in their respective subdirectories under `03-Input/06-Ancestral_species_data/`.
+
+Detailed information regarding target prediction methodology and parameters is provided in [03-External_tools_execution.md](../../01-Docs/03-External_tools_execution.md).
 
 Expected file name format:
 
 ```text
-Arabidopsis_thaliana_psRNATarget.expect_le3.tsv
+Arabidopsis_thaliana_psRNATargetJob-1758709272361469.expect_le3.tsv
 Brassica_napus_psRNATarget.expect_le3.tsv
 ...
 ```

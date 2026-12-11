@@ -1,6 +1,8 @@
 # miRBase mature miRNA sequences
 
-This directory contains the mature miRNA reference sequences from miRBase in FASTA format.
+This directory is intended to contain the mature miRNA reference sequences from miRBase (v22.1) in FASTA format. The reference file used in this study is available on [Zenodo](https://zenodo.org/records/24928466/files/mirbase_mature.fa.gz?download=1).
+
+Download and decompress the file, and place it in this directory.
 
 Expected file name:
 

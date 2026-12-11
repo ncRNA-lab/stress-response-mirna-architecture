@@ -6,16 +6,19 @@ The sections below summarize the execution of these analyses, the standardized r
 
 ## 1. Identification of stress-responsive miRNAs
 
-To enable the automated, standardized, and reproducible analysis of the sRNA-seq datasets, we developed the Nextflow pipeline [miRdeX-nf](https://github.com/antoglz/miRdeX-nf). The pipeline performed the core steps of the initial analysis: read trimming, filtering, library alignment, differential expression analysis, and miRNA annotation under stress conditions. The core execution is governed by a master **`samplesheet.csv`** (located in `03-Input/01-Additional_data/01-Samplesheets/`), which serves as the primary input for the pipeline via the `--input` parameter. This tabular file links each sequencing project to its respective experimental design by referencing metadata TSV files, which can be stored in `03-Input/01-Additional_data/03-Metadata/`.
+To enable the automated, standardized, and reproducible analysis of the sRNA-seq datasets, we developed the Nextflow pipeline [miRdeX-nf](https://github.com/antoglz/miRdeX-nf) (version 1.0.0; [Zenodo DOI](https://doi.org/10.5281/zenodo.25083733)). The pipeline performed the core steps of the initial analysis: read trimming, filtering, library alignment, differential expression analysis, and miRNA annotation under stress conditions. The core execution is governed by a master **samplesheet.csv** (located in `03-Input/01-Additional_data/01-Samplesheets/`), which serves as the primary input for the pipeline via the `--input` parameter. This tabular file links each sequencing project to its respective experimental design by referencing metadata TSV files, which must be prepared by users according to the miRdeX-nf requirements and placed in `03-Input/01-Additional_data/03-Metadata/`.
 
 The sequencing runs analyzed in this study (e.g., SRR11128436) are listed in the samplesheet and are publicly available in the Sequence Read Archive (SRA) database, along with their associated sample metadata (tissue, replicate, treatment, etc.). For all analyzed BioProjects, differential expression analysis was configured using a one-factor, two-level design (~ Treatment) comparing stress-treated samples against their respective untreated controls (None as baseline). Full details on metadata table formatting, required columns, and experimental design configurations are provided in the miRdeX-nf [documentation](https://antoglz.github.io/miRdeX-nf-docs/).
 
+To reproduce the identification of stress-responsive miRNAs performed in this study, miRdeX-nf should be executed using the following configuration:
+
 ```bash
-nextflow run antoglz/miRdeX-nf \
+nextflow run antoglz/miRdeX-nf -r 1.0.0 \
     --input [mirdex_input_path]/03-Input/01-Additional_data/01-Samplesheets/samplesheet.csv \
     --outdir [mirdex_output_path] \
     --filt_db [mirdex_input_path]/03-Input/01-Additional_data/02-Databases/RNAcentral/rnacentral_viridiplantae_rRNA_29_05_2025.fasta \
     --databases 'mirbase,srnaanno,pmiren' \
+    --databases_mode 'stable' \
     --databases_set_version '0.1' \
     --mirna_classes 'ref_miRNA' \
     --global_matrix \
@@ -23,9 +26,11 @@ nextflow run antoglz/miRdeX-nf \
     -profile garnatxa,singularity
 ```
 
-This execution was performed on the [Garnatxa](https://garnatxadoc.uv.es) HPC cluster at the Institute for Integrative Systems Biology (I2SysBio), a joint research centre of the University of Valencia (UV) and the Spanish National Research Council (CSIC), using the `garnatxa.config` configuration file provided within the miRdeX-nf pipeline. Raw FASTQ libraries and the RNAcentral rRNA filtering database (passed to the `--filt_db` parameter) are excluded from this repository due to file size constraints. To replicate this stage, the rRNA database must be downloaded and placed in its respective directory (`03-Input/01-Additional_data/02-Databases/RNAcentral/`), and raw libraries must be stored locally with their absolute paths correctly mapped within the samplesheet.
+The `--databases_mode 'stable'` option ensures that specific harmonized database releases can be retrieved independently of subsequent updates to the original resources. The database set used in this study (version 0.1) is archived in [Zenodo](https://doi.org/10.5281/zenodo.24928466), allowing users to retrieve the same reference databases used in the original analysis.
 
-Further information about miRdeX-nf, including installation instructions, input prerequisites, and a detailed description of the pipeline outputs, is available in the pipeline [documentation](https://github.com/antoglz/miRdeX-nf).
+For this study, miRdeX-nf was executed on the [Garnatxa](https://garnatxadoc.uv.es) HPC cluster at the Institute for Integrative Systems Biology (I2SysBio), a joint research centre of the University of Valencia (UV) and the Spanish National Research Council (CSIC), using the `garnatxa.config` configuration file provided within the miRdeX-nf pipeline.
+
+Further information about miRdeX-nf, including installation instructions, input prerequisites, and a detailed description of the pipeline outputs, is available in the pipeline [documentation](https://antoglz.github.io/miRdeX-nf-docs/).
 
 ## 2. Global Analysis of miRNA-Mediated Stress Responses
 
@@ -44,11 +49,11 @@ R Markdown scripts:
 
 The **`08-Supporting_analyses/`** directory contains R Markdown scripts for classification stability, annotation and sampling correlations, GO group-size assessment, alternative protein-domain enrichment analyses, TarDB validation, and miRNA target counts. These scripts complement the main analyses and reuse their input datasets and intermediate results where applicable.
 
-Detailed information regarding the execution of psRNATarget, OrthoFinder, and InterProScan (including software usage, parameters, and command-line scripts) is provided in [`01-Docs/03-External_tools_execution.md`](./03-External_tools_execution.md).
+Detailed information regarding the execution of psRNATarget, OrthoFinder, InterProScan, and ShortStack (including software usage, parameters, and command-line scripts) is provided in [`01-Docs/03-External_tools_execution.md`](./03-External_tools_execution.md).
 
 ### 2.2 Repository Structure and Required Input Data
 
-The analytical framework relies on a centralized configuration system managed by `00-Config.yml` and the R configuration files (`02-Scripts/R/00-Config.R` and `02-Scripts/R/00-Config_supporting_analyses.R`), which automatically handle all internal file paths based on a standardized repository structure. While species/stress classification files and core R scripts are provided directly within this repository, larger files generated by external tools or downloaded from public databases are omitted due to storage limitations. Users must reconstruct the directory structure shown below and place the required external files in their corresponding locations before executing the workflow.
+The analytical framework relies on a centralized configuration system managed by `00-Config.yml` and the R configuration files (`02-Scripts/R/00-Config.R` and `02-Scripts/R/00-Config_supporting_analyses.R`), which automatically handle all internal file paths based on a standardized repository structure. While smaller input files and core R scripts are provided directly within this repository, selected larger input datasets and outputs from external bioinformatic tools are not included in the GitHub repository due to storage limitations. Before executing the workflow, users must obtain the required input files and place them in their corresponding locations following the directory structure shown below. The complete set of input files required for the downstream R-based analyses is available in the associated Zenodo record (see the main [README.md](../README.md)).
 
 ```text
 project_root/
@@ -86,66 +91,47 @@ project_root/
 │       └── 07-Functions_PDNet_ancestral.R
 │
 └── 03-Input/
+    │
     ├── 01-Additional_data/
-    │   ├── 01-Samplesheets/ # Only used in miRdeX-nf stage
+    │   ├── 01-Samplesheets/
     │   ├── 02-Databases/
-    │   │   ├── RNAcentral/  # Only used in miRdeX-nf stage
-    │   │   ├── miRBase/
-    │   │   │   └── mirbase_mature.fa
-    │   │   ├── PmiREN/
-    │   │   │   └── pmiren_mature.fa
-    │   │   └── sRNAanno/
-    │   │       └── srnaanno_mature.fa
-    │   │
+    │   │   └── RNAcentral/
+    │   │       └── rnacentral_viridiplantae_rRNA_29_05_2025.fasta
     │   ├── 03-Metadata/
-    │   │   ├── acch_m_PRJNA645761.tsv
-    │   │   ├── agmo_m_PRJNA431719.tsv
-    │   │   ├── agmo_m_PRJNA742257.tsv
-    │   │   └── ...
-    │   │
     │   ├── 04-Species_and_stresses_information/
     │   │   ├── species_id.csv
     │   │   └── stresses_id.csv
-    │   │
     │   ├── 05-Species_cDNA/
-    │   │   ├── Actinidia_chinensis.Red5_PS1_1.69.0.cdna.all.fa
-    │   │   ├── Arabidopsis_thaliana.TAIR10.cdna.all.fa
-    │   │   └── ...
-    │   │
     │   ├── 06-Species_pep/
-    │   │   ├── Actinidia_chinensis.Red5_PS1_1.69.0.pep.all.fa
-    │   │   ├── Arabidopsis_thaliana.TAIR10.pep.all.fa
-    │   │   ├── Brassica_napus.AST_PRJEB5043_v1.pep.all.fa
-    │   │   └── ...
-    │   │
     │   └── 07-Species_GO_terms/
-    │       ├── Actinidia_chinensis_GO_terms.txt
-    │       ├── Arabidopsis_thaliana_GO_terms.txt
-    │       ├── Brassica_napus_GO_terms.txt
-    │       └── ...
     │
     ├── 02-miRdeX_output/
     │   ├── 07-Annotation/
     │   │   ├── 02-miRNA_isomiR_annotation/
     │   │   └── 03-DEA_annotation/
-    │   │
     │   ├── 08-Global_matrices/
+    │   │   ├── comparisons_ids.tsv
+    │   │   ├── ids.tsv
     │   │   ├── miRNA_fam_presence_absence_table.tsv
-    │   │   ├── miRNA_fam_shrunken_log2fc_table.tsv
-    │   │   └── comparisons_ids.tsv
-    │   │
+    │   │   └── miRNA_fam_shrunken_log2fc_table.tsv
     │   └── 09-Workflow_report/
-    │       └── mirdex_summary_[date].tsv
+    │       ├── mirdex_summary_[date].tsv
+    │       ├── mirdex_versions_[date].yml
+    │       ├── execution_report_[date].html
+    │       ├── execution_timeline_[date].html
+    │       ├── execution_trace_[date].txt
+    │       └── pipeline_dag_[date].html
     │
     ├── 03-psRNATarget_output/
-    │   ├── Actinidia_chinensis_psRNATarget.expect_le3.tsv
-    │   ├── Arabidopsis_thaliana_psRNATarget.expect_le3.tsv
+    │   ├── Actinidia_chinensis_psRNATargetJob-[job_id].expect_le3.tsv
+    │   ├── Arabidopsis_thaliana_psRNATargetJob-[job_id].expect_le3.tsv
     │   ├── Brassica_napus_psRNATarget.expect_le3.tsv
     │   └── ...
     │
     ├── 04-OrthoFinder_output/
-    │   ├── Actinidia_chinensis_orthofinder_results.tsv
-    │   ├── Arabidopsis_thaliana_orthofinder_results.tsv
+    │   ├── Actinidia_chinensis.Red5_PS1_1.69.0.pep.all.tsv
+    │   ├── Arabidopsis_thaliana.TAIR10.pep.all.tsv
+    │   ├── Brassica_napus.AST_PRJEB5043_v1.pep.all.tsv
     │   └── ...
     │
     ├── 05-InterProScan_output/
@@ -154,39 +140,76 @@ project_root/
     │   └── targets_multifamily_famSpec.tsv
     │
     ├── 06-Ancestral_species_data/
+    │   │
     │   ├── 01-Marchantia_polymorpha/
-    │   │   ├── 01-cDNA_seqs/
+    │   │   ├── 01-Species_cDNA/
     │   │   │   └── Marchantia_polymorpha.MpTak1_v7.1.cdna.all.fa
-    │   │   ├── 02-psRNATarget_output/
+    │   │   ├── 02-Species_pep/
+    │   │   │   └── Marchantia_polymorpha.MpTak1_v7.1.pep.all.fa
+    │   │   ├── 03-psRNATarget_output/
     │   │   │   └── Marchantia_polymorpha_psrnatarget_results.tsv
-    │   │   └── 03-InterProScan_output/
+    │   │   └── 04-InterProScan_output/
     │   │       └── Marchantia_polymorpha_interproscan_results.tsv
     │   │
     │   ├── 02-Physcomitrium_patens/
-    │   │   ├── 01-cDNA_seqs/
+    │   │   ├── 01-Species_cDNA/
     │   │   │   └── Physcomitrium_patens.Phypa_V3.cdna.all.fa
-    │   │   ├── 02-psRNATarget_output/
+    │   │   ├── 02-Species_pep/
+    │   │   │   └── Physcomitrium_patens.Phypa_V3.pep.all.fa
+    │   │   ├── 03-psRNATarget_output/
     │   │   │   └── Physcomitrium_patens_psrnatarget_results.tsv
-    │   │   └── 03-InterProScan_output/
+    │   │   └── 04-InterProScan_output/
     │   │       └── Physcomitrium_patens_interproscan_results.tsv
     │   │
     │   ├── 03-Chlamydomonas_reinhardtii/
-    │   │   ├── 01-cDNA_seqs/
-    │   │   │   └── Chlamydomonas_reinhardtii_v5.5.cdna.all.fa
-    │   │   ├── 02-psRNATarget_output/
+    │   │   ├── 01-Species_cDNA/
+    │   │   │   └── Chlamydomonas_reinhardtii.Chlamydomonas_reinhardtii_v5.5.cdna.all.fa
+    │   │   ├── 02-Species_pep/
+    │   │   │   └── Chlamydomonas_reinhardtii.Chlamydomonas_reinhardtii_v5.5.pep.all.fa
+    │   │   ├── 03-psRNATarget_output/
     │   │   │   └── Chlamydomonas_reinhardtii_psrnatarget_results.tsv
-    │   │   └── 03-InterProScan_output/
+    │   │   └── 04-InterProScan_output/
     │   │       └── Chlamydomonas_reinhardtii_interproscan_results.tsv
     │   │
     │   └── 04-OrthoFinder_all_with_ancestral/
+    │       ├── Actinidia_chinensis.Red5_PS1_1.69.0.pep.all.tsv
+    │       ├── Arabidopsis_thaliana.TAIR10.pep.all.tsv
+    │       ├── Brassica_napus.AST_PRJEB5043_v1.pep.all.tsv
+    │       ├── ...
+    │       ├── Chlamydomonas_reinhardtii.Chlamydomonas_reinhardtii_v5.5.pep.all.tsv
+    │       ├── Marchantia_polymorpha.MpTak1_v7.1.pep.all.tsv
+    │       ├── ...
+    │       └── Physcomitrium_patens.Phypa_V3.pep.all.tsv
     │
     └── 07-Supporting_analyses/
+        │
         ├── 01-Modified_miRdeX_output/
         │   ├── 07-Annotation/
+        │   │   ├── 02-miRNA_isomiR_annotation/
+        │   │   └── 03-DEA_annotation/
         │   ├── 08-Global_matrices/
+        │   │   ├── comparisons_ids.tsv
+        │   │   ├── ids.tsv
+        │   │   ├── miRNA_fam_presence_absence_table.tsv
+        │   │   └── miRNA_fam_shrunken_log2fc_table.tsv
         │   └── 09-Workflow_report/
+        │       ├── mirdex_summary_[date].tsv
+        │       ├── mirdex_versions_[date].yml
+        │       └── ...
+        │
         ├── 02-InterProScan_complete_proteomes/
+        │   ├── Actinidia_chinensis.tsv
+        │   ├── Arabidopsis_thaliana.tsv
+        │   ├── Brassica_napus.tsv
+        │   ├── ...
+        │   ├── Marchantia_polymorpha.tsv
+        │   ├── Physcomitrium_patens.tsv
+        │   ├── Chlamydomonas_reinhardtii.tsv
+        │   └── ...
+        │
         ├── 03-TarDB/
+        │   └── Arabidopsis_thaliana.deg
+        │
         └── 04-ShortStack_comparison/
             └── shared_miRNA_sequences.tsv
 ```
@@ -197,13 +220,14 @@ project_root/
 
 To reproduce the analyses, follow these steps:
 
-1. **Prepare the Input Directory:** Organize all required input files within the `03-Input/` directory following the repository structure shown above.
+1. **Prepare the Input Directory:** Obtain the required input files not included in the GitHub repository and organize them within the `03-Input/` directory following the directory structure shown above. Refer to the `README.md` files in the corresponding subdirectories for details on the expected files and formats.
+
 2. **Configure the Root Path:** Open `00-Config.yml` and edit the `root_path` variable to match the absolute path of your local repository directory:
 
-```yaml
+   ```yaml
    root_path: "/path/to/project_root"
    input_dir: "03-Input"
    output_dir: "04-Output"
-```
+   ```
 
-3. **Execute the R Scripts:** Run the main R Markdown scripts in `02-Scripts/` sequentially from `01` to `07`. The scripts in `02-Scripts/08-Supporting_analyses/` can then be run as needed using `02-Scripts/R/00-Config_supporting_analyses.R`, which reuses the main configuration and associated checkpoints. Place any additional supporting inputs in `03-Input/07-Supporting_analyses/`.
+3. **Execute the R Scripts:** Run the main R Markdown scripts in `02-Scripts/` sequentially from `01` to `07`. The scripts in `02-Scripts/08-Supporting_analyses/` can then be run as needed using `02-Scripts/R/00-Config_supporting_analyses.R`, which reuses the main configuration and associated checkpoints.

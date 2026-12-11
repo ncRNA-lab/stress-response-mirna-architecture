@@ -1,6 +1,8 @@
 # Marchantia polymorpha InterProScan output files
 
-This directory contains the InterProScan functional annotation results generated for *Marchantia polymorpha* protein-coding sequences. One tab-separated file is expected for this species.
+This directory contains the InterProScan protein domain annotation results generated for predicted targets of lineage-specific miRNAs in *Marchantia polymorpha*. One tab-separated file is expected for this species.
+
+InterProScan annotations of the complete reference proteome are stored separately under `03-Input/07-Supporting_analyses/02-InterProScan_complete_proteomes/`.
 
 Expected file name:
 

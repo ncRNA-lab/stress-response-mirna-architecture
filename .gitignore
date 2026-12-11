@@ -1,2 +1,34 @@
+# macOS system files
 .DS_Store
 **/.DS_Store
+
+# Zenodo-specific documentation
+/README_zenodo.md
+/01-Docs/02-Analysis_workflow_zenodo.md
+LICENSE_zenodo.txt
+
+# Compressed input datasets
+/03-Input/**/data.tar.gz
+
+# RNAcentral reference data
+/03-Input/01-Additional_data/02-Databases/RNAcentral/*.fasta
+
+# Ancestral species datasets and computational outputs
+/03-Input/06-Ancestral_species_data/**/*.fa
+/03-Input/06-Ancestral_species_data/**/*.tsv
+
+# Supporting analysis datasets
+/03-Input/07-Supporting_analyses/03-TarDB/*.deg
+/03-Input/07-Supporting_analyses/04-ShortStack_comparison/*.tsv
+
+# Publication data
+/04-Publication_data/
+
+# Generated analysis outputs
+/04-Output/
+
+# R and RStudio temporary files
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/

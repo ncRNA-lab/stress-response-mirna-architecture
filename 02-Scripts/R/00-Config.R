@@ -395,52 +395,67 @@ chlamydomonas_dir_path <- file.path(
 
 marchantia_cdna_path <- file.path(
   marchantia_dir_path,
-  "01-cDNA_seqs"
+  "01-Species_cDNA"
 )
 
 physcomitrium_cdna_path <- file.path(
   physcomitrium_dir_path,
-  "01-cDNA_seqs"
+  "01-Species_cDNA"
 )
 
 chlamydomonas_cdna_path <- file.path(
   chlamydomonas_dir_path,
-  "01-cDNA_seqs"
+  "01-Species_cDNA"
+)
+
+marchantia_pep_path <- file.path(
+  marchantia_dir_path,
+  "02-Species_pep"
+)
+
+physcomitrium_pep_path <- file.path(
+  physcomitrium_dir_path,
+  "02-Species_pep"
+)
+
+chlamydomonas_pep_path <- file.path(
+  chlamydomonas_dir_path,
+  "02-Species_pep"
 )
 
 marchantia_psrnatarget_path <- file.path(
   marchantia_dir_path,
-  "02-psRNATarget_output",
+  "03-psRNATarget_output",
   "Marchantia_polymorpha_psrnatarget_results.tsv"
 )
 
 physcomitrium_psrnatarget_path <- file.path(
   physcomitrium_dir_path,
-  "02-psRNATarget_output",
+  "03-psRNATarget_output",
   "Physcomitrium_patens_psrnatarget_results.tsv"
 )
 
 chlamydomonas_psrnatarget_path <- file.path(
   chlamydomonas_dir_path,
-  "02-psRNATarget_output",
+  "03-psRNATarget_output",
   "Chlamydomonas_reinhardtii_psrnatarget_results.tsv"
 )
 
 marchantia_interproscan_path <- file.path(
   marchantia_dir_path,
-  "03-InterProScan_output",
+  "04-InterProScan_output",
   "Marchantia_polymorpha_interproscan_results.tsv"
 )
 
 physcomitrium_interproscan_path <- file.path(
   physcomitrium_dir_path,
-  "03-InterProScan_output",
+  "04-InterProScan_output",
   "Physcomitrium_patens_interproscan_results.tsv"
 )
 
 chlamydomonas_interproscan_path <- file.path(
   chlamydomonas_dir_path,
-  "03-InterProScan_output",
+  "04-InterProScan_output",
   "Chlamydomonas_reinhardtii_interproscan_results.tsv"
 )
 
@@ -570,6 +585,9 @@ required_directories <- c(
   marchantia_cdna_path,
   physcomitrium_cdna_path,
   chlamydomonas_cdna_path,
+  marchantia_pep_path,
+  physcomitrium_pep_path,
+  chlamydomonas_pep_path,
   orthofinder_all_ancestral_dir_path
 )
 

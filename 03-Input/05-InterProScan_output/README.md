@@ -1,6 +1,12 @@
-# InterProScan output files
+# Angiosperm InterProScan output files
 
-This directory contains the protein domain annotation tables generated from InterProScan analyses of predicted miRNA targets. Three tab-separated files are expected, corresponding to the different miRNA response groups analyzed in the study.
+This directory contains the protein domain annotation tables generated from InterProScan analyses of predicted miRNA target proteins in the angiosperm species analyzed in this study.
+
+Three tab-separated files are expected, corresponding to the different miRNA generality groups analyzed in the study.
+
+The InterProScan annotation results for predicted miRNA targets from Bryophyta and Chlorophyta are stored separately in their respective subdirectories under `03-Input/06-Ancestral_species_data/`.
+
+InterProScan annotations of complete reference proteomes are stored separately under `03-Input/07-Supporting_analyses/02-InterProScan_complete_proteomes/`.
 
 Expected file names:
 
@@ -19,4 +25,4 @@ PAC:32956007.CDS.1	dc3c6e0e231d9701a80f540a25f853ed	258	CDD	cd00051	EFh	113	173	
 PAC:32956007.CDS.1	dc3c6e0e231d9701a80f540a25f853ed	258	Gene3D	G3DSA:1.10.238.10	-	186	256	2.7E-21	T	30-04-2026	-	-	-	-
 ```
 
-Long pathway annotation fields were shortened here using `...` for readability.
+Column headers are included in this example for readability. Long pathway annotation fields were shortened using `...`.

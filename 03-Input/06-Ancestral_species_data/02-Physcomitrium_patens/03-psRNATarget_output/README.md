@@ -1,6 +1,6 @@
 # Physcomitrium patens psRNATarget output files
 
-This directory contains the filtered psRNATarget prediction results generated for *Physcomitrium patens*. One tab-separated file is expected for this species. Only interactions with expectation score ≤ 3.0 were retained.
+This directory contains the filtered psRNATarget prediction results generated for *Physcomitrium patens*. One tab-separated file is expected for this species. Only interactions with an expectation score ≤ 3.0 were retained.
 
 Expected file name:
 

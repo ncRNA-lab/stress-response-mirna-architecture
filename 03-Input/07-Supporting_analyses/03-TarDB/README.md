@@ -1,15 +1,13 @@
 # TarDB miRNA–target interaction files
 
-This directory contains species-specific miRNA–target interaction files obtained from **TarDB**, used to compare psRNATarget predictions with publicly available degradome-supported interactions. Each species is represented by a `.deg` file.
+This directory contains miRNA–target interaction evidence obtained from TarDB and used to validate psRNATarget predictions against publicly available degradome-supported interactions.
 
-Expected file names:
+The dataset currently includes one species-specific `.deg` file for *Arabidopsis thaliana*.
+
+Expected file name:
 
 ```text
-03-TarDB/
-├── Arabidopsis_thaliana.deg
-├── Glycine_max.deg
-├── ...
-└── Zea_mays.deg
+Arabidopsis_thaliana.deg
 ```
 
 Example file format (excerpt from `Arabidopsis_thaliana.deg`):
@@ -26,3 +24,5 @@ ath-miR156d-5p	AT1G69170.1	0	0.00247
 tar 5' GUGCUCUCUCUCUUCUGUCA 3'
        ||||||x|||||||||||||
 ```
+
+The TarDB evidence was used in the supporting analysis to compare predicted miRNA–target interactions from psRNATarget with experimentally supported degradome interactions.
