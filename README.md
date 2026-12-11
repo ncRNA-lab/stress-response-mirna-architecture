@@ -22,7 +22,7 @@ The `samplesheet.csv` file provides the SRA run accessions used in this study. T
 
 The analytical workflow followed in this study consisted of two main stages:
 
-1. **Identification of Stress-Responsive miRNAs:** Trimming, alignment, differential expression analysis, and miRNA annotation under stress conditions. This core stage was managed using the [miRdeX-nf](https://github.com/antoglz/miRdeX-nf) pipeline.
+1. **Identification of Stress-Responsive miRNAs:** Trimming, alignment, differential expression analysis, and miRNA annotation under stress conditions. This core stage was managed using the [miRdeX-nf](https://github.com/antoglz/miRdeX-nf) (version 1.0.0; [Zenodo DOI](https://doi.org/10.5281/zenodo.25083733)) pipeline.
 
 2. **Global Analysis of miRNA-Mediated Stress Responses:** Downstream analyses across multiple species and stress types to identify global and specific regulatory patterns in miRNA-mediated stress responses across Viridiplantae.
 
